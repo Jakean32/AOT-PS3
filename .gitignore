@@ -1,0 +1,68 @@
+# Build output
+build/
+out/
+dist/
+obj/
+*.o
+*.a
+*.so
+*.so.*
+*.aotpkg
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# Android / Gradle
+.gradle/
+android/local.properties
+android/.cxx/
+android/app/release/
+*.keystore
+*.jks
+captures/
+.externalNativeBuild/
+
+# CMake / compile databases
+CMakeCache.txt
+CMakeFiles/
+cmake-build-*/
+compile_commands.json
+.ccache/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Editors / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Local test data: never commit game media, keys, firmware or captures
+testdata/private/
+*.elf
+*.self
+*.sprx
+*.prx
+*.pkg
+*.pup
+*.bin
+!tests/fixtures/generated/*.bin
+*.sfo
+*.at3
+*.vag
+keys/
+klicensee*
+
+# Tooling
+perf.data
+*.perfetto-trace
+*.trace
+*.profraw
+*.profdata
