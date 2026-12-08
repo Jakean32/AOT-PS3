@@ -138,7 +138,8 @@ Design points:
   registration table; a 14,000-function EBOOT is ~80–90 MB of C++, which clang will not take in a
   single invocation.
 - The build is driven by `aotc emit` → NDK clang (`-O2`, `-flto=thin`, `-fvisibility=hidden`,
-  `-march=armv8.2-a+dotprod+fp16` with runtime feature checks), parallel across cores, cached by
+  `-march=armv8-a` baseline, `armv8.2-a+dotprod+fp16` opt-in per device/title with runtime feature
+  checks), parallel across cores, cached by
   ccache keyed on the lifted TU hash.
 - Cold code (unreachable-in-practice functions) can be emitted at `-O0` or into a separate
   "cold" `.so` that is loaded only if reached, keeping the hot library small.

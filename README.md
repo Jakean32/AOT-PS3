@@ -233,6 +233,26 @@ The platform choice is not cosmetic; it drives the design.
 
 Details: [docs/ANDROID.md](docs/ANDROID.md).
 
+## Building
+
+The build skeleton exists (plan item P0.1): CMake presets, the NDK toolchain wrapper, and the
+build-identity library shared by the compiler and the engine. Requirements: CMake ≥ 3.27, Ninja,
+and for the Android presets NDK r28+ (`ANDROID_NDK_HOME`) — host tools build with any C++20
+compiler.
+
+```bash
+cmake --preset host-release && cmake --build --preset host-release
+ctest --preset host-release
+./build/host-release/aotc/aotc version          # aotc 0.1.0 | build: 0.1.0 (host-x86_64)
+
+cmake --preset android-arm64-release            # arm64-v8a, API 29, 16 KB pages
+cmake --build --preset android-arm64-release
+```
+
+The Android presets refuse anything else: `arm64-v8a` only, API ≥ 29, and 16 KB-aligned
+segments (enforced in `CMakeLists.txt`, not just documented). `-DAOTPS3_ARM_ARCH=armv8.2-a` opts
+into a newer baseline for a known device.
+
 ## Planned commands
 
 ```bash

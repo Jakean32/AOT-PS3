@@ -24,8 +24,11 @@ Two devices are mandatory for any "supported" claim.
 
 ## 2. Toolchain and build
 
-- **NDK r28+**, clang from the NDK, `ANDROID_PLATFORM=android-29`, `-march=armv8.2-a` with
-  runtime feature dispatch (`+dotprod`, `+fp16`, `+i8mm` where the SoC has them).
+- **NDK r28+**, clang from the NDK, `ANDROID_PLATFORM=android-29`, baseline `-march=armv8-a`
+  (a v8.2 binary refuses to start on the many Cortex-A53/A55 devices still in use), with
+  per-device/title opt-in to `armv8.2-a` and runtime feature dispatch (`+dotprod`, `+fp16`,
+  `+i8mm` where the SoC has them). Implemented in `cmake/toolchain-android.cmake`
+  (`AOTPS3_ARM_ARCH`).
 - CMake presets: `android-arm64-release`, `android-arm64-relwithdebinfo` (perf work),
   `host-release` (tools). Generated code is compiled with the *same* NDK clang as the runtime so
   ABI drift is impossible.
