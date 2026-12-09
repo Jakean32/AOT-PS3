@@ -20,6 +20,7 @@ endif()
 set(AOTPS3_CORE_SOURCES
     core/version.cpp
     core/coverage.cpp
+    disc/iso_probe.cpp
     mem/guest_memory.cpp)
 
 # On Android the engine is the one shipped .so; on the host it is a static

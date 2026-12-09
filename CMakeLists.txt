@@ -47,10 +47,14 @@ if(ANDROID)
         endif()
     endif()
 
-    if(NOT CMAKE_SHARED_LINKER_FLAGS MATCHES "max-page-size=16384")
+    if(NOT AOTPS3_16K_LINK_FLAGS)
         message(FATAL_ERROR
             "Android builds must be 16 KB page aligned (see cmake/toolchain-android.cmake).")
     endif()
+
+    # Applied to every executable and shared object in this tree. The NDK
+    # overrides the *_LINKER_FLAGS_INIT variables, so this is the reliable path.
+    add_link_options(${AOTPS3_16K_LINK_FLAGS})
 endif()
 
 # --- Warnings ---------------------------------------------------------------
@@ -73,6 +77,11 @@ endfunction()
 # --- Targets ----------------------------------------------------------------
 
 add_subdirectory(runtime)
+
+# The app shell is Android-only: it is the JNI facade plus the packaging glue.
+if(ANDROID)
+    add_subdirectory(android/app)
+endif()
 
 # Host-only tooling. The compiler never runs on the device: it is built for the
 # developer machine and emits ARM64 code with the NDK clang.

@@ -253,6 +253,20 @@ The Android presets refuse anything else: `arm64-v8a` only, API ≥ 29, and 16 K
 segments (enforced in `CMakeLists.txt`, not just documented). `-DAOTPS3_ARM_ARCH=armv8.2-a` opts
 into a newer baseline for a known device.
 
+### Android shell APK
+
+`android/build_apk.sh` builds and signs the installable APK without Gradle. It needs NDK r28+,
+SDK platform 35, build-tools 35.x, JDK 17+ and CMake.
+
+```bash
+ANDROID_NDK_HOME=... ANDROID_SDK_ROOT=... JAVA_HOME=... ./android/build_apk.sh
+adb install -r dist/aotps3-shell-0.1.0.apk
+```
+
+The shell opens a PS3 ISO, reads `PS3_GAME/PARAM.SFO` and shows the title id, title and version.
+It does not play the game: no AOT pack exists for any title and the compiler is unfinished, so
+nothing can be executed yet. The disc probe is the part of the app that is real today.
+
 ## Planned commands
 
 ```bash

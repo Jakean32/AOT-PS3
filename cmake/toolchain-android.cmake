@@ -19,12 +19,6 @@
 # Usage: cmake --preset android-arm64-release
 #   (or -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-android.cmake)
 
-if(NOT DEFINED CMAKE_TOOLCHAIN_FILE OR NOT CMAKE_TOOLCHAIN_FILE MATCHES "toolchain-android\\.cmake$")
-    message(FATAL_ERROR
-        "cmake/toolchain-android.cmake must be selected with CMAKE_TOOLCHAIN_FILE. "
-        "Use the android-arm64-* presets in CMakePresets.json.")
-endif()
-
 # --- Locate the NDK ---------------------------------------------------------
 
 set(_aotps3_ndk_candidates
@@ -95,10 +89,9 @@ set(ANDROID_NDK            "${AOTPS3_NDK}"    CACHE PATH   "" FORCE)
 # the APK; the app layer is Kotlin and talks over JNI.
 set(ANDROID_STL            c++_static         CACHE STRING "" FORCE)
 
-set(_aotps3_16k "-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384")
-set(CMAKE_EXE_LINKER_FLAGS_INIT    "${_aotps3_16k}")
-set(CMAKE_SHARED_LINKER_FLAGS_INIT "${_aotps3_16k}")
-set(CMAKE_MODULE_LINKER_FLAGS_INIT "${_aotps3_16k}")
+# The NDK toolchain overwrites the *_LINKER_FLAGS_INIT variables, so the 16 KB
+# flags are applied with add_link_options() in the top-level CMakeLists instead.
+set(AOTPS3_16K_LINK_FLAGS -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384)
 
 set(CMAKE_C_FLAGS_INIT   "-march=${AOTPS3_ARM_ARCH} -fstack-protector-strong -D_FORTIFY_SOURCE=2")
 set(CMAKE_CXX_FLAGS_INIT "-march=${AOTPS3_ARM_ARCH} -fstack-protector-strong -D_FORTIFY_SOURCE=2")

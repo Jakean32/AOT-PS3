@@ -19,6 +19,11 @@ target_link_libraries(aotps3_test_pack PRIVATE aotps3_pack)
 aotps3_set_warnings(aotps3_test_pack)
 add_test(NAME pack.v1 COMMAND aotps3_test_pack)
 
+add_executable(aotps3_test_disc disc_test.cpp)
+target_link_libraries(aotps3_test_disc PRIVATE aotps3_core)
+aotps3_set_warnings(aotps3_test_disc)
+add_test(NAME disc.probe COMMAND aotps3_test_disc)
+
 add_executable(aotps3_test_coverage coverage_test.cpp)
 target_link_libraries(aotps3_test_coverage PRIVATE aotps3_core)
 aotps3_set_warnings(aotps3_test_coverage)
