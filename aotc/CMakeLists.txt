@@ -3,17 +3,11 @@
 #
 # Host-side compiler. Never built for Android.
 
-# Pack container (plan P0.4). A separate target because the runtime needs the
-# reader later and because the tests should link the packer without the CLI.
-add_library(aotps3_pack STATIC pack/pack.cpp)
-
-target_link_libraries(aotps3_pack PUBLIC aotps3_core)
-target_include_directories(aotps3_pack PUBLIC "${PROJECT_SOURCE_DIR}/include")
-
-aotps3_set_warnings(aotps3_pack)
-
+# The compiler reads and writes packs with the engine library, because the
+# on-device build driver needs the same writer (runtime/pack/pack.cpp). One
+# copy, one behaviour: a pack the phone writes must read the same as a host one.
 add_executable(aotc main.cpp)
 
-target_link_libraries(aotc PRIVATE aotps3_pack)
+target_link_libraries(aotc PRIVATE aotps3_core)
 
 aotps3_set_warnings(aotc)

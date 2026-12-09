@@ -9,8 +9,9 @@ dynamically loaded PRX modules, unforeseen SPU overlays, PS3 system calls — is
 **dynamic fallback engine modelled on RPCS3's approach** (HLE for system libraries, LLVM-based
 JIT for code the AOT pass could not see).
 
-> **Status: design phase.** This repository currently contains the plan and the architecture,
-> not a working compiler. See [docs/PLAN.md](docs/PLAN.md).
+> **Status: design phase with a pre-release app.** The plan, the architecture and a
+> phone-side front end exist. There is no translator yet, so no game runs.
+> See [docs/PLAN.md](docs/PLAN.md) and [docs/PRERELEASE.md](docs/PRERELEASE.md).
 
 | | |
 |---|---|
@@ -253,19 +254,35 @@ The Android presets refuse anything else: `arm64-v8a` only, API ≥ 29, and 16 K
 segments (enforced in `CMakeLists.txt`, not just documented). `-DAOTPS3_ARM_ARCH=armv8.2-a` opts
 into a newer baseline for a known device.
 
-### Android shell APK
+### Pre-release APK (0.2.0-prerelease)
 
 `android/build_apk.sh` builds and signs the installable APK without Gradle. It needs NDK r28+,
 SDK platform 35, build-tools 35.x, JDK 17+ and CMake.
 
 ```bash
 ANDROID_NDK_HOME=... ANDROID_SDK_ROOT=... JAVA_HOME=... ./android/build_apk.sh
-adb install -r dist/aotps3-shell-0.1.0.apk
+adb install -r dist/aotps3-prerelease-0.2.0.apk
 ```
 
-The shell opens a PS3 ISO, reads `PS3_GAME/PARAM.SFO` and shows the title id, title and version.
-It does not play the game: no AOT pack exists for any title and the compiler is unfinished, so
-nothing can be executed yet. The disc probe is the part of the app that is real today.
+Everything below happens **on the phone, with no PC**:
+
+- **Disc.** Opens a PS3 ISO, reads `PS3_GAME/PARAM.SFO`, and pulls `EBOOT.BIN` out of the
+  ISO9660 tree.
+- **Firmware containers.** Opens a PS3 update package (`.PUP`) and lists the package version,
+  image version, segments, their published names and whether a digest is present. Reads a SELF
+  header: version, header type and control entries. Structure only; no Sony key is included.
+- **Crypto.** SHA-1, SHA-256, HMAC-SHA1 and AES-128-CBC decryption live in
+  `runtime/crypto/`, tested against the FIPS and NIST vectors. The key for a PUP digest check
+  is `verify_segment_digest_fd()`'s argument: the caller supplies it, the project ships none.
+- **Compiler front end.** Parses a decrypted `EBOOT.ELF` (ELF64 big-endian PowerPC), walks the
+  `.opd` function descriptors, finds each function, and classifies every instruction word.
+- **Output.** Writes `<TITLE_ID>.aotpkg` (schema v1) to the app's files directory with
+  `analysis/report.json`, `analysis/functions.txt` and `analysis/README.txt`.
+
+What it does **not** do: translate PPU or SPU code to ARM64, decrypt SELF or PUP payloads, or
+play a game. The pack carries no executable payload and says so in its own report. The
+prerelease exists to prove the phone-side path end to end, and to fail honestly. Details:
+[docs/PRERELEASE.md](docs/PRERELEASE.md).
 
 ## Planned commands
 

@@ -2,8 +2,8 @@
 <!-- SPDX-License-Identifier: GPL-2.0-only -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="dev.aotps3"
-    android:versionCode="1"
-    android:versionName="0.1.0">
+    android:versionCode="2"
+    android:versionName="0.2.0-prerelease">
 
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35" />
 
@@ -12,7 +12,7 @@
         android:required="false" />
 
     <application
-        android:label="AOT-PS3"
+        android:label="AOT-PS3 pre-release"
         android:hasCode="true"
         android:allowBackup="false"
         android:largeHeap="true"

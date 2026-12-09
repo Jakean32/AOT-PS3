@@ -5,6 +5,8 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
+#include <vector>
 
 /// Read-only inspection of a user-supplied PS3 disc image.
 ///
@@ -41,5 +43,13 @@ struct Info {
 /// Probes `fd` (any seekable descriptor, position independent: only pread is
 /// used). On success fills `out`; on failure sets `error` when it is not null.
 Status probe_iso_fd(int fd, Info* out, std::string* error = nullptr);
+
+/// Reads one file out of the ISO9660 tree, for example
+/// "PS3_GAME/USRDIR/EBOOT.BIN". Path components are upper case, as ISO9660
+/// stores them; a trailing ";1" version suffix is accepted. The file is read
+/// with pread into `out`. Files above `max_bytes` are refused (`io_error`).
+Status extract_file_fd(int fd, std::string_view path, std::vector<std::uint8_t>* out,
+                       std::string* error = nullptr,
+                       std::uint64_t max_bytes = std::uint64_t{512} << 20);
 
 } // namespace aotps3::disc

@@ -15,7 +15,7 @@ aotps3_set_warnings(aotps3_test_mem)
 add_test(NAME mem.guest_memory COMMAND aotps3_test_mem)
 
 add_executable(aotps3_test_pack pack_test.cpp)
-target_link_libraries(aotps3_test_pack PRIVATE aotps3_pack)
+target_link_libraries(aotps3_test_pack PRIVATE aotps3_core)
 aotps3_set_warnings(aotps3_test_pack)
 add_test(NAME pack.v1 COMMAND aotps3_test_pack)
 
@@ -28,3 +28,23 @@ add_executable(aotps3_test_coverage coverage_test.cpp)
 target_link_libraries(aotps3_test_coverage PRIVATE aotps3_core)
 aotps3_set_warnings(aotps3_test_coverage)
 add_test(NAME coverage.accounting COMMAND aotps3_test_coverage)
+
+add_executable(aotps3_test_crypto crypto_test.cpp)
+target_link_libraries(aotps3_test_crypto PRIVATE aotps3_core)
+aotps3_set_warnings(aotps3_test_crypto)
+add_test(NAME crypto.primitives COMMAND aotps3_test_crypto)
+
+add_executable(aotps3_test_firmware firmware_test.cpp)
+target_link_libraries(aotps3_test_firmware PRIVATE aotps3_core)
+aotps3_set_warnings(aotps3_test_firmware)
+add_test(NAME firmware.containers COMMAND aotps3_test_firmware)
+
+add_executable(aotps3_test_elf elf_test.cpp)
+target_link_libraries(aotps3_test_elf PRIVATE aotps3_core)
+aotps3_set_warnings(aotps3_test_elf)
+add_test(NAME elf.frontend COMMAND aotps3_test_elf)
+
+add_executable(aotps3_test_ondevice ondevice_test.cpp)
+target_link_libraries(aotps3_test_ondevice PRIVATE aotps3_core)
+aotps3_set_warnings(aotps3_test_ondevice)
+add_test(NAME ondevice.frontend COMMAND aotps3_test_ondevice)

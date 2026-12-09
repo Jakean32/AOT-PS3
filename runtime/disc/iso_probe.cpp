@@ -279,4 +279,88 @@ Status probe_iso_fd(int fd, Info* out, std::string* error) {
     return Status::ok;
 }
 
+Status extract_file_fd(int fd, std::string_view path, std::vector<std::uint8_t>* out,
+                       std::string* error, std::uint64_t max_bytes) {
+    if (out == nullptr) {
+        return Status::io_error;
+    }
+    out->clear();
+    if (path.empty()) {
+        if (error != nullptr) *error = "empty path";
+        return Status::io_error;
+    }
+
+    // The volume descriptor is read again rather than cached: one pread of a
+    // sector is cheaper than a handle whose lifetime must be managed.
+    std::uint8_t pvd[kSectorSize] {};
+    bool found_pvd = false;
+    for (std::uint32_t i = 0; i < kMaxDescriptors; ++i) {
+        const std::uint64_t offset =
+            static_cast<std::uint64_t>(kFirstDescriptorSector + i) * kSectorSize;
+        if (!read_exact(fd, offset, pvd, sizeof pvd)) {
+            if (error != nullptr) *error = "cannot read a volume descriptor";
+            return Status::not_iso9660;
+        }
+        if (std::memcmp(&pvd[1], "CD001", 5) != 0) {
+            if (error != nullptr) *error = "missing CD001 signature";
+            return Status::not_iso9660;
+        }
+        if (pvd[0] == 1) {
+            found_pvd = true;
+            break;
+        }
+        if (pvd[0] == 255) {
+            break;
+        }
+    }
+    if (!found_pvd) {
+        if (error != nullptr) *error = "no primary volume descriptor";
+        return Status::not_iso9660;
+    }
+
+    std::uint32_t extent = le32(&pvd[156 + 2]);
+    std::uint32_t directory_size = le32(&pvd[156 + 10]);
+
+    std::size_t start = 0;
+    for (;;) {
+        const std::size_t end = path.find('/', start);
+        const std::string_view part = path.substr(
+            start, end == std::string_view::npos ? std::string_view::npos : end - start);
+        if (part.empty()) {
+            if (error != nullptr) *error = "empty path component";
+            return Status::io_error;
+        }
+        const std::string component(part);
+
+        std::uint32_t next_extent = 0;
+        std::uint32_t next_size = 0;
+        if (!find_in_directory(fd, extent, directory_size, component.c_str(), &next_extent,
+                               &next_size)) {
+            if (error != nullptr) *error = "no " + std::string(part) + " on the disc";
+            return Status::io_error;
+        }
+        if (end == std::string_view::npos) {
+            if (next_size == 0) {
+                if (error != nullptr) *error = "the file is empty";
+                return Status::io_error;
+            }
+            if (next_size > max_bytes) {
+                if (error != nullptr) *error = "the file is larger than the working limit";
+                return Status::io_error;
+            }
+            out->resize(next_size);
+            if (!read_exact(fd, static_cast<std::uint64_t>(next_extent) * kSectorSize, out->data(),
+                            out->size())) {
+                out->clear();
+                if (error != nullptr) *error = "cannot read " + std::string(part);
+                return Status::io_error;
+            }
+            return Status::ok;
+        }
+        extent = next_extent;
+        directory_size = next_size;
+        start = end + 1;
+    }
+}
+
 } // namespace aotps3::disc

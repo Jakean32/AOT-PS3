@@ -20,8 +20,14 @@ endif()
 set(AOTPS3_CORE_SOURCES
     core/version.cpp
     core/coverage.cpp
+    crypto/crypto.cpp
     disc/iso_probe.cpp
-    mem/guest_memory.cpp)
+    elf/elf_image.cpp
+    firmware/pup.cpp
+    mem/guest_memory.cpp
+    ondevice/compile.cpp
+    pack/pack.cpp
+    ppu/ppu_disasm.cpp)
 
 # On Android the engine is the one shipped .so; on the host it is a static
 # library linked into the tools and tests. The 16 KB alignment check in CI runs

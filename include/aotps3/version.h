@@ -10,8 +10,9 @@
 /// random guest PC, so this string is part of the ABI contract, not decoration.
 
 #define AOTPS3_VERSION_MAJOR 0
-#define AOTPS3_VERSION_MINOR 1
+#define AOTPS3_VERSION_MINOR 2
 #define AOTPS3_VERSION_PATCH 0
+#define AOTPS3_VERSION_TAG "-prerelease"
 
 namespace aotps3 {
 

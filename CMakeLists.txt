@@ -16,7 +16,7 @@ cmake_minimum_required(VERSION 3.27)
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
 project(aotps3
-    VERSION 0.1.0
+    VERSION 0.2.0
     DESCRIPTION "Ahead-of-time recompiler for PlayStation 3 titles (Android first)"
     LANGUAGES C CXX)
 

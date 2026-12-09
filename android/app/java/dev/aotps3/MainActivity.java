@@ -17,24 +17,32 @@ import android.widget.TextView;
 import java.io.IOException;
 
 /**
- * The app shell. It opens a PS3 disc image that the user picks and shows what is
- * inside it: title id, title, version. It cannot start the game yet: the AOT
- * compiler that turns a title into native code is not finished, so no pack
- * exists to load.
+ * The prerelease shell.
+ *
+ * <p>Three actions: open a PS3 ISO and build an analysis pack on the phone,
+ * open a decrypted EBOOT.ELF and analyse that, or open a PS3 firmware package
+ * and list what it contains. None of them runs a game: the compiler back end
+ * that turns PPU code into ARM64 code is not written yet. The app says that on
+ * screen instead of pretending.
  */
 public final class MainActivity extends Activity {
-    private static final int REQUEST_OPEN_ISO = 1;
+    private static final int REQUEST_ISO = 1;
+    private static final int REQUEST_ELF = 2;
+    private static final int REQUEST_PUP = 3;
 
     static {
         System.loadLibrary("aotps3_app");
     }
 
     private TextView status;
-    private Button choose;
 
     private native String nativeVersion();
 
-    private native String nativeProbeIso(int fd);
+    private native String nativeBuildPack(int fd, String outDir);
+
+    private native String nativeBuildPackFromElf(int fd, String outDir);
+
+    private native String nativeInspectFirmware(int fd);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -46,8 +54,8 @@ public final class MainActivity extends Activity {
         root.setPadding(pad, pad, pad, pad);
 
         TextView heading = new TextView(this);
-        heading.setText("AOT-PS3");
-        heading.setTextSize(28);
+        heading.setText("AOT-PS3 pre-release");
+        heading.setTextSize(26);
         root.addView(heading);
 
         TextView version = new TextView(this);
@@ -55,20 +63,17 @@ public final class MainActivity extends Activity {
         version.setTextSize(12);
         root.addView(version);
 
-        choose = new Button(this);
-        choose.setText("Choose a PS3 ISO");
-        choose.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View view) {
-                pickImage();
-            }
-        });
-        root.addView(choose);
+        root.addView(makeButton("Choose a PS3 ISO", REQUEST_ISO));
+        root.addView(makeButton("Choose a decrypted EBOOT.ELF", REQUEST_ELF));
+        root.addView(makeButton("Open PS3 firmware (.PUP)", REQUEST_PUP));
 
         status = new TextView(this);
-        status.setText("No image selected.\n\nThis is the engine shell. It reads a\n"
-                + "disc image and reports the title. It does not\n"
-                + "emulate and it cannot play the game yet.");
+        status.setText("No file selected.\n\n"
+                + "This build reads a disc image, finds EBOOT.BIN, parses the\n"
+                + "ELF image and writes an analysis pack on the phone.\n\n"
+                + "It cannot play the game. The compiler back end that turns\n"
+                + "PS3 code into ARM64 code is not in this prerelease, and no\n"
+                + "Sony keys are included.\n");
         status.setTextIsSelectable(true);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(status);
@@ -79,12 +84,24 @@ public final class MainActivity extends Activity {
         setContentView(root);
     }
 
-    private void pickImage() {
+    private Button makeButton(String label, final int requestCode) {
+        Button button = new Button(this);
+        button.setText(label);
+        button.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                pickFile(requestCode);
+            }
+        });
+        return button;
+    }
+
+    private void pickFile(int requestCode) {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
         try {
-            startActivityForResult(intent, REQUEST_OPEN_ISO);
+            startActivityForResult(intent, requestCode);
         } catch (android.content.ActivityNotFoundException error) {
             status.setText("No file picker on this device.");
         }
@@ -93,7 +110,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQUEST_OPEN_ISO || resultCode != RESULT_OK || data == null) {
+        if (resultCode != RESULT_OK || data == null) {
             return;
         }
         Uri uri = data.getData();
@@ -111,7 +128,22 @@ public final class MainActivity extends Activity {
             // detachFd() hands ownership to the native side, which closes it.
             int fd = descriptor.detachFd();
             descriptor = null;
-            status.setText(nativeProbeIso(fd));
+            final String outDir = getFilesDir().getAbsolutePath();
+            status.setText("Working. Large images take a few seconds.");
+            switch (requestCode) {
+                case REQUEST_ISO:
+                    status.setText(nativeBuildPack(fd, outDir));
+                    break;
+                case REQUEST_ELF:
+                    status.setText(nativeBuildPackFromElf(fd, outDir));
+                    break;
+                case REQUEST_PUP:
+                    status.setText(nativeInspectFirmware(fd));
+                    break;
+                default:
+                    status.setText("Unknown request.");
+                    break;
+            }
         } catch (IOException | SecurityException error) {
             status.setText("Cannot read this file:\n" + error.getMessage());
         } finally {
