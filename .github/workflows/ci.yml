@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-FileCopyrightText: 2027 AOT-PS3 contributors
+#
+# Plan P0.3. Three gates that must stay green:
+#   host     - the tools build with -Werror and the unit tests pass
+#   licence  - every source file carries SPDX tags (P0.2)
+#   android  - the engine builds for arm64 and every .so is 16 KB aligned
+#
+# The Android build is the expensive one; it is a separate job so a host
+# regression is reported in under a minute.
+
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    name: Host build and tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          python3 -m pip install --user cmake ninja
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Configure
+        run: cmake --preset host-release
+
+      - name: Build
+        run: cmake --build --preset host-release
+
+      - name: Test
+        run: ctest --preset host-release
+
+      - name: CLI smoke test
+        run: |
+          ./build/host-release/aotc/aotc version
+          ./build/host-release/aotc/aotc pack create \
+            --out /tmp/smoke.aotpkg --title-id BLUS30123 \
+            --file COVERAGE.json=docs/PLAN.md
+          ./build/host-release/aotc/aotc pack info /tmp/smoke.aotpkg
+
+      - name: Artifact size report
+        run: |
+          echo "### Artifact sizes" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          du -h build/host-release/aotc/aotc build/host-release/tests/* | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+  licence:
+    name: Licence lint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check SPDX tags
+        run: python3 tools/license_lint.py
+
+  android:
+    name: Android arm64 build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          python3 -m pip install --user cmake ninja
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install NDK
+        run: |
+          sdkmanager --install "ndk;28.2.13676358"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Configure
+        run: cmake --preset android-arm64-release
+
+      - name: Build
+        run: cmake --build --preset android-arm64-release
+
+      - name: Check 16 KB page alignment
+        run: |
+          find build/android-arm64-release -name '*.so' -print0 \
+            | xargs -0 python3 tools/check_elf_pages.py
+
+      - name: Artifact size report
+        run: |
+          echo "### Android artifacts" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          find build/android-arm64-release -name '*.so' -exec du -h {} + \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"

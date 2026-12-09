@@ -253,6 +253,26 @@ COVERAGE.json          # predicted AOT/HLE/JIT split + known gaps
 The pack is signed; the app verifies signature and `toolchain id` before loading, so a pack built
 by an incompatible compiler version refuses to run instead of crashing.
 
+### 5.1 v1 container rules
+
+Implemented in `aotc/pack/pack.cpp`; tests in `tests/pack_test.cpp`.
+
+- **Container:** ZIP, stored entries only (no compression, no ZIP64, no encryption, no
+  multi-disk, no archive comment). A pack is capped below 2 GiB.
+- **Determinism:** entries are written in name order, `manifest.json` first, with a fixed DOS
+  timestamp and no extra fields. The same inputs produce identical bytes.
+- **Names:** relative, forward slashes, no `.`/`..` segment, no backslash, no control characters.
+  A pack may not carry `manifest.json` as a payload entry.
+- **Integrity:** each entry has its ZIP CRC-32. `manifest.json` also stores `payload_crc32`, a
+  CRC-32 over the sorted `(name, data)` pairs, so a reordered or partially rewritten archive is
+  caught even if a per-entry CRC were recomputed.
+- **Manifest:** flat JSON object, schema 1, fields `schema`, `title_id`, `title`, `toolchain_id`,
+  `abi` (must be `arm64-v8a`), `created` (ISO-8601 UTC, from `SOURCE_DATE_EPOCH` when set),
+  `entry_count` (includes `manifest.json`) and `payload_crc32` (8 hex digits). Unknown fields are
+  rejected: a v1 reader never silently drops something it does not understand.
+- **Load gate:** `aotps3::pack::verify_pack` compares the manifest `toolchain_id` with
+  `aotps3::toolchain_id()`. A mismatch is a clean refusal, not a crash.
+
 ## 6. Consistency rules that keep this debuggable
 
 1. **One guest function = one host function**, named `fn_<vaddr>`. Panic traces and profiles then
