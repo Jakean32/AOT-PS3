@@ -79,17 +79,41 @@ PY
 echo "== align and sign =="
 "$build_tools/zipalign" -p -f 4 "$work/base.apk" "$work/aligned.apk"
 
-keystore="$root/dist/debug.keystore"
+# Signing key. CI supplies a stable key through environment variables; without
+# them the script makes a throwaway debug key, which is enough for sideloading
+# but not for an update of an earlier install.
+keystore="${AOTPS3_KEYSTORE:-$root/dist/debug.keystore}"
+ks_alias="${AOTPS3_KEY_ALIAS:-androiddebugkey}"
+ks_pass="${AOTPS3_KEYSTORE_PASS:-android}"
+key_pass="${AOTPS3_KEY_PASS:-$ks_pass}"
+
 if [ ! -f "$keystore" ]; then
+    [ -n "${AOTPS3_KEYSTORE:-}" ] && { echo "keystore $keystore not found" >&2; exit 1; }
     mkdir -p "$(dirname "$keystore")"
-    keytool -genkeypair -keystore "$keystore" -storepass android -keypass android \
-        -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+    keytool -genkeypair -keystore "$keystore" -storepass "$ks_pass" -keypass "$key_pass" \
+        -alias "$ks_alias" -keyalg RSA -keysize 2048 -validity 10000 \
         -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
 fi
 
 apk="$out_dir/aotps3-prerelease-0.2.0.apk"
-"$build_tools/apksigner" sign --ks "$keystore" --ks-pass pass:android \
-    --key-pass pass:android --out "$apk" "$work/aligned.apk"
+sign() {
+    "$build_tools/apksigner" sign --ks "$keystore" --ks-pass "pass:$ks_pass" \
+        --ks-key-alias "$ks_alias" --key-pass "pass:$1" \
+        --out "$apk" "$work/aligned.apk"
+}
+
+# PKCS#12 stores can only hold one password, so a key password that differs
+# from the store password is ignored when the store was made that way. Retry
+# with the store password before giving up.
+if ! sign "$key_pass"; then
+    rm -f "$apk"
+    if [ "$key_pass" = "$ks_pass" ]; then
+        echo "signing failed" >&2
+        exit 1
+    fi
+    echo "key password rejected, retrying with the store password" >&2
+    sign "$ks_pass" || { echo "signing failed" >&2; exit 1; }
+fi
 "$build_tools/apksigner" verify "$apk"
 
 echo

@@ -264,6 +264,20 @@ ANDROID_NDK_HOME=... ANDROID_SDK_ROOT=... JAVA_HOME=... ./android/build_apk.sh
 adb install -r dist/aotps3-prerelease-0.2.0.apk
 ```
 
+You can also let GitHub build and publish it. The
+[Android pre-release workflow](.github/workflows/android-release.yml) builds the APK and
+publishes it as a GitHub pre-release, so no PC is needed:
+
+- Push to `main`, or start the workflow by hand. The release tag comes from the app version
+  (`v0.2.0-prerelease`).
+- Push a `v*` tag to publish that tag instead.
+- Every run keeps the APK as a workflow artifact too.
+
+Signing: the workflow uses the secrets `ANDROID_KEYSTORE_BASE64` (your keystore, base64),
+`ANDROID_KEYSTORE_PASS`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASS` when they exist. With the
+same key, a new APK updates an older install. Without them, each run makes a throwaway debug
+key and Android rejects the update.
+
 Everything below happens **on the phone, with no PC**:
 
 - **Disc.** Opens a PS3 ISO, reads `PS3_GAME/PARAM.SFO`, and pulls `EBOOT.BIN` out of the

@@ -1,0 +1,145 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-FileCopyrightText: 2027 AOT-PS3 contributors
+#
+# Builds the pre-release APK on GitHub's machines and publishes it as a GitHub
+# pre-release. No PC and no local toolchain are needed.
+#
+#   * push a tag        -> build, then publish a pre-release for that tag
+#   * run this workflow -> build, then publish the pre-release v0.2.0-prerelease
+#   * push to main      -> build only; the APK is kept as a workflow artifact
+#
+# Signing: the workflow uses the repository secrets ANDROID_KEYSTORE_BASE64,
+# ANDROID_KEYSTORE_PASS, ANDROID_KEY_ALIAS and ANDROID_KEY_PASS when they exist,
+# so every release keeps one signature. Without them the build makes a throwaway
+# debug key, and Android will refuse to update an earlier install.
+
+name: Android pre-release
+
+on:
+  push:
+    branches: ["main"]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag for the pre-release"
+        required: false
+        default: "v0.2.0-prerelease"
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    name: Build APK
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          python3 -m pip install --user cmake ninja
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install NDK, platform and build-tools
+        run: |
+          sdkmanager --install "ndk;28.2.13676358" "platforms;android-35" "build-tools;35.0.0"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install the signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            mkdir -p "$RUNNER_TEMP/keys"
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/keys/release.keystore"
+            {
+              echo "AOTPS3_KEYSTORE=$RUNNER_TEMP/keys/release.keystore"
+              echo "AOTPS3_KEYSTORE_PASS=${{ secrets.ANDROID_KEYSTORE_PASS }}"
+              echo "AOTPS3_KEY_ALIAS=${{ secrets.ANDROID_KEY_ALIAS }}"
+              echo "AOTPS3_KEY_PASS=${{ secrets.ANDROID_KEY_PASS }}"
+            } >> "$GITHUB_ENV"
+          else
+            echo "No ANDROID_KEYSTORE_BASE64 secret: this APK gets a throwaway key." \
+              >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Build and sign the APK
+        run: ./android/build_apk.sh
+
+      - name: Check the APK
+        run: |
+          set -euo pipefail
+          apk="$(ls dist/*.apk)"
+          build_tools="$(find "$ANDROID_SDK_ROOT/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -1)"
+          "$build_tools/apksigner" verify --print-certs "$apk"
+          "$build_tools/aapt2" dump badging "$apk" \
+            | grep -E 'package:|application-label:|sdkVersion|native-code'
+          find build/android-arm64-release -name '*.so' -print0 \
+            | xargs -0 python3 tools/check_elf_pages.py
+          echo "APK size: $(( $(stat -c %s "$apk") / 1024 )) KiB" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aotps3-prerelease-apk
+          path: |
+            dist/*.apk
+            dist/*.apk.idsig
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub pre-release
+    needs: apk
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: aotps3-prerelease-apk
+          path: dist
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          # Tag choice: the pushed tag, the dispatch input, else the app version.
+          case "${GITHUB_EVENT_NAME}" in
+            push) [ "${GITHUB_REF_TYPE}" = "tag" ] && tag="${GITHUB_REF_NAME}" ;;
+            workflow_dispatch) tag="${{ github.event.inputs.tag }}" ;;
+          esac
+          tag="${tag:-}"
+          if [ -z "$tag" ]; then
+            version="$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' android/app/AndroidManifest.xml)"
+            [ -n "$version" ] || { echo "cannot read versionName" >&2; exit 1; }
+            tag="v$version"
+          fi
+          echo "Releasing $tag from $GITHUB_REF"
+
+          shopt -s nullglob
+          files=(dist/*.apk dist/*.apk.idsig)
+          [ "${#files[@]}" -gt 0 ] || { echo "no APK to publish" >&2; exit 1; }
+
+          # Keep it a pre-release: nobody should read this as a working player yet.
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "${files[@]}" --clobber
+          else
+            gh release create "$tag" "${files[@]}" \
+              --target "$GITHUB_SHA" \
+              --title "AOT-PS3 $tag" \
+              --prerelease \
+              --notes-file .github/release-notes-prerelease.md
+          fi
+
+          echo "Published [pre-release $tag](https://github.com/${GITHUB_REPOSITORY}/releases/tag/$tag)" \
+            >> "$GITHUB_STEP_SUMMARY"

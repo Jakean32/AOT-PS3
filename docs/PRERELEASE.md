@@ -9,9 +9,20 @@ Up: [../README.md](../README.md) · Plan: [PLAN.md](PLAN.md) · Architecture: [A
 
 ## 1. Install
 
+Two ways to get the APK:
+
+- Download `aotps3-prerelease-0.2.0.apk` from the GitHub pre-release. The
+  [Android pre-release workflow](../.github/workflows/android-release.yml) builds and publishes
+  it on GitHub's machines, with no PC.
+- Build it yourself with `android/build_apk.sh`, then install it:
+
 ```bash
 adb install -r dist/aotps3-prerelease-0.2.0.apk
 ```
+
+The workflow signs with the repository secrets when they exist: `ANDROID_KEYSTORE_BASE64`,
+`ANDROID_KEYSTORE_PASS`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASS`. Without them it makes a
+throwaway key, and Android refuses to update an earlier install.
 
 - Package `dev.aotps3`, version code 2, version name `0.2.0-prerelease`.
 - Android 10 (API 29) or newer, `arm64-v8a` only, 16 KB-aligned native libraries.
