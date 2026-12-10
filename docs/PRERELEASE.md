@@ -1,4 +1,4 @@
-# AOT-PS3 pre-release 0.2.0
+# AOT-PS3 pre-release 0.3.0
 
 This document describes exactly what the pre-release APK does, and what it does not do. Keep it
 accurate: a prerelease that overstates itself is worse than no build at all.
@@ -11,79 +11,106 @@ Up: [../README.md](../README.md) · Plan: [PLAN.md](PLAN.md) · Architecture: [A
 
 Two ways to get the APK:
 
-- Download `aotps3-prerelease-0.2.0.apk` from the GitHub pre-release. The
+- Download `aotps3-prerelease-0.3.0.apk` from the GitHub pre-release. The
   [Android pre-release workflow](../.github/workflows/android-release.yml) builds and publishes
   it on GitHub's machines, with no PC.
 - Build it yourself with `android/build_apk.sh`, then install it:
 
 ```bash
-adb install -r dist/aotps3-prerelease-0.2.0.apk
+adb install -r dist/aotps3-prerelease-0.3.0.apk
 ```
 
 The workflow signs with the repository secrets when they exist: `ANDROID_KEYSTORE_BASE64`,
 `ANDROID_KEYSTORE_PASS`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASS`. Without them it makes a
 throwaway key, and Android refuses to update an earlier install.
 
-- Package `dev.aotps3`, version code 2, version name `0.2.0-prerelease`.
+- Package `dev.aotps3`, version code 3, version name `0.3.0-prerelease`.
 - Android 10 (API 29) or newer, `arm64-v8a` only, 16 KB-aligned native libraries.
 - Signed with the repository debug key. It is not a Play-ready build.
 - Debug keystore: `dist/debug.keystore` (password `android`). Treat it as public.
 
-## 2. What the app does
+## 2. The keys file
 
-Three buttons, all local, all offline:
+The app ships no key material. To decrypt your own SELF files, put the ERK and RIV of your
+firmware keyset in a text file and load it with **Load your keys file**:
+
+```
+# my keys
+erk = 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff
+riv = 00112233445566778899aabbccddeeff
+```
+
+`erk` is 32 bytes (64 hex digits), `riv` is 16 bytes (32 hex digits). Other lines are ignored,
+so one file can serve several tools. A file without both values is refused. The file is copied
+into the app's private storage (`/data/data/dev.aotps3/files/keys.txt`) and is used only there.
+
+A SELF that carries a per-title licence (NPDRM) needs more than ERK/RIV. This build does not
+implement the NPDRM layer, and it reports that instead of writing a broken image.
+
+## 3. What the app does
+
+Five buttons, all local, all offline:
 
 | Button | Input | What happens |
 |---|---|---|
-| Choose a PS3 ISO | A disc image you own | Reads `PS3_GAME/PARAM.SFO`, extracts `EBOOT.BIN`, analyses it, writes a pack |
-| Choose a decrypted EBOOT.ELF | An ELF you produced yourself | Analyses the image, writes a pack |
-| Open PS3 firmware (.PUP) | A firmware update file | Lists the package and its segments. Nothing is written |
+| Load your keys file | A text file with `erk` and `riv` | Copies it into the app's private storage |
+| Choose a PS3 ISO | A disc image you own | Reads `PS3_GAME/PARAM.SFO`, extracts `EBOOT.BIN`, decrypts it with your keys, analyses it, writes a pack |
+| Choose EBOOT.BIN or EBOOT.ELF | A SELF or a plain ELF you produced | Decrypts a SELF when keys are loaded, then analyses the image |
+| Install firmware (.PUP) | A firmware update file | Writes every segment to `files/firmware/` and decrypts each SELF module to `.elf` |
+| List firmware contents (.PUP) | A firmware update file | Lists package version, segments, names and digest presence |
 
-The analysis pack lands in the app's files directory:
+Output paths:
 
 ```
 /data/data/dev.aotps3/files/<TITLE_ID>.aotpkg
+/data/data/dev.aotps3/files/firmware/<segment-id>.bin
+/data/data/dev.aotps3/files/firmware/<segment-id>.elf
 ```
 
-It is a `game.aotpkg` v1 archive with three stored entries:
+The pack is a `game.aotpkg` v1 archive with three stored entries:
 
-- `analysis/report.json` — title, image kind, segment counts, function count, instruction
-  counts (decoded and unknown), call and syscall counts, and `"executable_payload": false`.
+- `analysis/report.json` — title, image kind, decryption status, segment counts, function count,
+  instruction counts (decoded and unknown), call and syscall counts, and
+  `"executable_payload": false`.
 - `analysis/functions.txt` — up to 4096 `.opd` descriptors, address, TOC and first mnemonic.
 - `analysis/README.txt` — the same "analysis only" notice in plain words.
 
-## 3. What is real
+## 4. What is real
 
-- **ISO9660 reader.** Primary volume descriptor, directory walks, file extraction with pread.
-- **PARAM.SFO reader.** Both byte orders.
-- **PUP reader.** Header, segment table, digest table, published segment names.
-- **SELF reader.** Version, header type, control entries, encrypted and compressed flags.
-- **Crypto.** SHA-1, SHA-256, HMAC-SHA1, AES-128-CBC decryption, checked against FIPS 180-4,
-  FIPS 197, NIST SP 800-38A and RFC 2202 vectors.
-- **ELF reader.** ELF64 big-endian PowerPC, `PT_LOAD` segments, `.opd` discovery from `e_entry`,
-  bounds checks on every table.
-- **PPU classifier.** Primary and common extended opcodes, with an explicit unknown count.
+- **SELF decryption.** The metadata block (AES-256-CBC with ERK/RIV), the metadata table
+  (AES-128-CTR), every encrypted section (AES-128-CTR, own key and IV), zlib-compressed sections,
+  and the rebuild of a plain ELF from the container's own ELF header, program headers and section
+  headers. The step order matches RPCS3's published implementation; no code was copied from it.
+- **Firmware extraction.** PUP header and both tables, per-segment extraction to disk, and the
+  decryption of every SELF module found in the package.
+- **zlib decoder.** Written for this project, with stored, fixed and dynamic Huffman blocks and
+  an Adler-32 check. Tested against streams made by zlib 1.3.
+- **Crypto.** SHA-1, SHA-256, HMAC-SHA1, AES-128-CBC (both directions), AES-256-CBC (both
+  directions) and AES-128-CTR, checked against FIPS 180-4, FIPS 197, NIST SP 800-38A and
+  RFC 2202 vectors.
+- **ISO9660 reader, PARAM.SFO reader, ELF reader** and the **PPU classifier**, unchanged from
+  0.2.0.
 
-## 4. What is not real
+## 5. What is not real
 
 - **No translation.** There is no PPU or SPU lifter. No ARM64 code is produced. The pack has no
   executable payload.
-- **No decryption.** SELF and PUP payloads stay encrypted. The project ships no Sony keys, and
-  the app will not decrypt with keys it does not have. A decrypted `EBOOT.ELF` is the supported
-  input.
 - **No runtime.** No HLE layer, no RSX, no fallback JIT. Nothing executes guest code.
 - **No compatibility.** No title can start, so no compatibility claim is made.
+- **No NPDRM.** A per-title licence is not processed. `erk`/`riv` alone open a plain (non-NPDRM)
+  SELF.
 
-## 5. Firmware keys
+Decrypting a SELF is necessary to run a game, and it is far from sufficient. A playable title
+needs, at least: a PPU lifter, an HLE layer for the `cell*` and `sys_*` surface, an RSX command
+processor with a Vulkan backend, SPU support for the titles that use SPURS, and a guest memory
+and thread model. Those are the M1–M6 milestones in [PLAN.md](PLAN.md); they are not in this
+build and cannot be switched on.
 
-The PUP digest check and the AES code are in the engine so a future build can use them with
-keys the user supplies at run time. The repository, the APK and the pack contain no key
-material, and a scan of the artifacts is part of the release checklist. See
-[LEGAL.md](LEGAL.md).
+## 6. Before calling it 0.4.0
 
-## 6. Before calling it 0.3.0
-
-1. Run the app on a physical ARM64 device and confirm the three flows and the pack path.
-2. Add the PPU lifter (plan P1.6) and emit one translation unit per function.
-3. Ship a "Hello PPU" pack that executes a hand-written lifted loop on the device (plan P0.7).
-4. Keep this document in step with what the app actually does.
+1. Run the app on a physical ARM64 device and confirm decryption against a real `EBOOT.BIN`
+   whose keys the tester owns.
+2. Add the NPDRM layer so PSN packages can be read too.
+3. Start the PPU lifter (plan P1.6) and emit one translation unit per function.
+4. Ship a "Hello PPU" pack that executes a hand-written lifted loop on the device (plan P0.7).
+5. Keep this document in step with what the app actually does.

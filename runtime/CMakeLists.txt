@@ -20,10 +20,12 @@ endif()
 set(AOTPS3_CORE_SOURCES
     core/version.cpp
     core/coverage.cpp
+    core/inflate.cpp
     crypto/crypto.cpp
     disc/iso_probe.cpp
     elf/elf_image.cpp
     firmware/pup.cpp
+    firmware/self.cpp
     mem/guest_memory.cpp
     ondevice/compile.cpp
     pack/pack.cpp

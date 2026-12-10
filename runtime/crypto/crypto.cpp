@@ -223,23 +223,63 @@ inline std::uint8_t gmul(std::uint8_t a, std::uint8_t b) noexcept {
     return result;
 }
 
-void aes128_expand(const std::uint8_t key[16], std::uint8_t round_keys[176]) noexcept {
+/// FIPS 197 key expansion for 128- and 256-bit keys. `round_keys` holds
+/// 16 * (rounds + 1) bytes: 176 for AES-128, 240 for AES-256.
+void aes_expand(const std::uint8_t* key, int key_bytes, std::uint8_t* round_keys) noexcept {
     const AesTables& t = aes_tables();
+    const int rounds = key_bytes / 4 + 6;
+    const int total = 16 * (rounds + 1);
     std::uint8_t rcon = 1;
-    std::memcpy(round_keys, key, 16);
-    for (int round = 1; round <= 10; ++round) {
-        const std::uint8_t* previous = round_keys + 16 * (round - 1);
-        std::uint8_t* current = round_keys + 16 * round;
-        std::uint8_t temp[4] = {t.sbox[previous[13]], t.sbox[previous[14]], t.sbox[previous[15]],
-                                t.sbox[previous[12]]};
-        temp[0] = static_cast<std::uint8_t>(temp[0] ^ rcon);
-        for (int i = 0; i < 4; ++i) {
-            current[i] = static_cast<std::uint8_t>(previous[i] ^ temp[i]);
+    std::memcpy(round_keys, key, static_cast<std::size_t>(key_bytes));
+    for (int i = key_bytes; i < total; i += 4) {
+        std::uint8_t temp[4] = {round_keys[i - 4], round_keys[i - 3], round_keys[i - 2],
+                                round_keys[i - 1]};
+        if (i % key_bytes == 0) {
+            const std::uint8_t first = temp[0];
+            temp[0] = static_cast<std::uint8_t>(t.sbox[temp[1]] ^ rcon);
+            temp[1] = t.sbox[temp[2]];
+            temp[2] = t.sbox[temp[3]];
+            temp[3] = t.sbox[first];
+            rcon = xtime(rcon);
+        } else if (key_bytes == 32 && i % key_bytes == 16) {
+            for (int j = 0; j < 4; ++j) {
+                temp[j] = t.sbox[temp[j]];
+            }
         }
-        for (int i = 4; i < 16; ++i) {
-            current[i] = static_cast<std::uint8_t>(previous[i] ^ current[i - 4]);
+        for (int j = 0; j < 4; ++j) {
+            round_keys[i + j] = static_cast<std::uint8_t>(round_keys[i - key_bytes + j] ^ temp[j]);
         }
-        rcon = xtime(rcon);
+    }
+}
+
+void sub_bytes(std::uint8_t s[16]) noexcept {
+    const AesTables& t = aes_tables();
+    for (int i = 0; i < 16; ++i) {
+        s[i] = t.sbox[s[i]];
+    }
+}
+
+void shift_rows(std::uint8_t s[16]) noexcept {
+    std::uint8_t out[16];
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            out[r + 4 * c] = s[r + 4 * ((c + r) % 4)];
+        }
+    }
+    std::memcpy(s, out, 16);
+}
+
+void mix_columns(std::uint8_t s[16]) noexcept {
+    for (int c = 0; c < 4; ++c) {
+        std::uint8_t* column = s + 4 * c;
+        const std::uint8_t a0 = column[0];
+        const std::uint8_t a1 = column[1];
+        const std::uint8_t a2 = column[2];
+        const std::uint8_t a3 = column[3];
+        column[0] = static_cast<std::uint8_t>(gmul(a0, 2) ^ gmul(a1, 3) ^ a2 ^ a3);
+        column[1] = static_cast<std::uint8_t>(a0 ^ gmul(a1, 2) ^ gmul(a2, 3) ^ a3);
+        column[2] = static_cast<std::uint8_t>(a0 ^ a1 ^ gmul(a2, 2) ^ gmul(a3, 3));
+        column[3] = static_cast<std::uint8_t>(gmul(a0, 3) ^ a1 ^ a2 ^ gmul(a3, 2));
     }
 }
 
@@ -280,12 +320,29 @@ void inv_mix_columns(std::uint8_t s[16]) noexcept {
     }
 }
 
-void decrypt_block(const std::uint8_t round_keys[176], const std::uint8_t in[16],
+void encrypt_block(const std::uint8_t* round_keys, int rounds, const std::uint8_t in[16],
                    std::uint8_t out[16]) noexcept {
     std::uint8_t state[16];
     std::memcpy(state, in, 16);
-    add_round_key(state, round_keys + 160);
-    for (int round = 9; round >= 1; --round) {
+    add_round_key(state, round_keys);
+    for (int round = 1; round < rounds; ++round) {
+        sub_bytes(state);
+        shift_rows(state);
+        mix_columns(state);
+        add_round_key(state, round_keys + 16 * round);
+    }
+    sub_bytes(state);
+    shift_rows(state);
+    add_round_key(state, round_keys + 16 * rounds);
+    std::memcpy(out, state, 16);
+}
+
+void decrypt_block(const std::uint8_t* round_keys, int rounds, const std::uint8_t in[16],
+                   std::uint8_t out[16]) noexcept {
+    std::uint8_t state[16];
+    std::memcpy(state, in, 16);
+    add_round_key(state, round_keys + 16 * rounds);
+    for (int round = rounds - 1; round >= 1; --round) {
         inv_shift_rows(state);
         inv_sub_bytes(state);
         add_round_key(state, round_keys + 16 * round);
@@ -383,25 +440,134 @@ void hmac_sha1(const std::uint8_t* key, std::size_t key_len, const std::uint8_t*
     sha1_final(&outer, out);
 }
 
+namespace {
+
+struct CbcBuffers {
+    std::uint8_t round_keys[240] = {};
+    std::uint8_t previous[16] = {};
+};
+
+} // namespace
+
 bool aes128_cbc_decrypt(const std::uint8_t key[16], const std::uint8_t iv[16],
                         const std::uint8_t* in, std::size_t len, std::uint8_t* out) noexcept {
     if (key == nullptr || iv == nullptr || in == nullptr || out == nullptr || len == 0 ||
         (len % 16) != 0) {
         return false;
     }
-    std::uint8_t round_keys[176];
-    aes128_expand(key, round_keys);
-
-    std::uint8_t previous[16];
-    std::memcpy(previous, iv, 16);
+    CbcBuffers buffers;
+    aes_expand(key, 16, buffers.round_keys);
+    std::memcpy(buffers.previous, iv, 16);
     for (std::size_t offset = 0; offset < len; offset += 16) {
+        // Read the ciphertext block before writing, because `in` and `out`
+        // may be the same buffer and the block is the next IV.
+        std::uint8_t cipher[16];
+        std::memcpy(cipher, in + offset, 16);
         std::uint8_t plain[16];
-        decrypt_block(round_keys, in + offset, plain);
+        decrypt_block(buffers.round_keys, 10, cipher, plain);
         for (int i = 0; i < 16; ++i) {
             out[offset + static_cast<std::size_t>(i)] =
-                static_cast<std::uint8_t>(plain[i] ^ previous[i]);
+                static_cast<std::uint8_t>(plain[i] ^ buffers.previous[i]);
         }
-        std::memcpy(previous, in + offset, 16);
+        std::memcpy(buffers.previous, cipher, 16);
+    }
+    return true;
+}
+
+bool aes256_cbc_decrypt(const std::uint8_t key[32], const std::uint8_t iv[16],
+                        const std::uint8_t* in, std::size_t len, std::uint8_t* out) noexcept {
+    if (key == nullptr || iv == nullptr || in == nullptr || out == nullptr || len == 0 ||
+        (len % 16) != 0) {
+        return false;
+    }
+    CbcBuffers buffers;
+    aes_expand(key, 32, buffers.round_keys);
+    std::memcpy(buffers.previous, iv, 16);
+    for (std::size_t offset = 0; offset < len; offset += 16) {
+        std::uint8_t cipher[16];
+        std::memcpy(cipher, in + offset, 16);
+        std::uint8_t plain[16];
+        decrypt_block(buffers.round_keys, 14, cipher, plain);
+        for (int i = 0; i < 16; ++i) {
+            out[offset + static_cast<std::size_t>(i)] =
+                static_cast<std::uint8_t>(plain[i] ^ buffers.previous[i]);
+        }
+        std::memcpy(buffers.previous, cipher, 16);
+    }
+    return true;
+}
+
+bool aes128_cbc_encrypt(const std::uint8_t key[16], const std::uint8_t iv[16],
+                        const std::uint8_t* in, std::size_t len, std::uint8_t* out) noexcept {
+    if (key == nullptr || iv == nullptr || in == nullptr || out == nullptr || len == 0 ||
+        (len % 16) != 0) {
+        return false;
+    }
+    CbcBuffers buffers;
+    aes_expand(key, 16, buffers.round_keys);
+    std::memcpy(buffers.previous, iv, 16);
+    for (std::size_t offset = 0; offset < len; offset += 16) {
+        std::uint8_t block[16];
+        for (int i = 0; i < 16; ++i) {
+            block[i] = static_cast<std::uint8_t>(in[offset + static_cast<std::size_t>(i)] ^
+                                                 buffers.previous[i]);
+        }
+        encrypt_block(buffers.round_keys, 10, block, buffers.previous);
+        std::memcpy(out + offset, buffers.previous, 16);
+    }
+    return true;
+}
+
+bool aes256_cbc_encrypt(const std::uint8_t key[32], const std::uint8_t iv[16],
+                        const std::uint8_t* in, std::size_t len, std::uint8_t* out) noexcept {
+    if (key == nullptr || iv == nullptr || in == nullptr || out == nullptr || len == 0 ||
+        (len % 16) != 0) {
+        return false;
+    }
+    CbcBuffers buffers;
+    aes_expand(key, 32, buffers.round_keys);
+    std::memcpy(buffers.previous, iv, 16);
+    for (std::size_t offset = 0; offset < len; offset += 16) {
+        std::uint8_t block[16];
+        for (int i = 0; i < 16; ++i) {
+            block[i] = static_cast<std::uint8_t>(in[offset + static_cast<std::size_t>(i)] ^
+                                                 buffers.previous[i]);
+        }
+        encrypt_block(buffers.round_keys, 14, block, buffers.previous);
+        std::memcpy(out + offset, buffers.previous, 16);
+    }
+    return true;
+}
+
+bool aes128_ctr_crypt(const std::uint8_t key[16], const std::uint8_t iv[16],
+                      const std::uint8_t* in, std::size_t len, std::uint8_t* out) noexcept {
+    if (key == nullptr || iv == nullptr || in == nullptr || out == nullptr || len == 0) {
+        return false;
+    }
+    std::uint8_t round_keys[176];
+    aes_expand(key, 16, round_keys);
+
+    std::uint8_t counter[16];
+    std::memcpy(counter, iv, 16);
+
+    std::size_t offset = 0;
+    while (offset < len) {
+        std::uint8_t stream[16];
+        encrypt_block(round_keys, 10, counter, stream);
+
+        // The counter is one big-endian 128-bit number; carry from the last byte.
+        for (int i = 15; i >= 0; --i) {
+            counter[i] = static_cast<std::uint8_t>(counter[i] + 1u);
+            if (counter[i] != 0) {
+                break;
+            }
+        }
+
+        const std::size_t take = (len - offset < 16) ? (len - offset) : 16;
+        for (std::size_t i = 0; i < take; ++i) {
+            out[offset + i] = static_cast<std::uint8_t>(in[offset + i] ^ stream[i]);
+        }
+        offset += take;
     }
     return true;
 }

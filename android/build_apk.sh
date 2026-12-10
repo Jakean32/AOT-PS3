@@ -65,7 +65,7 @@ echo "== package =="
     -I "$platform_jar" \
     --manifest "$root/android/app/AndroidManifest.xml" \
     --min-sdk-version 29 --target-sdk-version 35 \
-    --version-code 2 --version-name 0.2.0-prerelease
+    --version-code 3 --version-name 0.3.0-prerelease
 
 python3 - "$work/pkg" "$work/base.apk" <<'PY'
 import pathlib, sys, zipfile
@@ -95,7 +95,7 @@ if [ ! -f "$keystore" ]; then
         -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
 fi
 
-apk="$out_dir/aotps3-prerelease-0.2.0.apk"
+apk="$out_dir/aotps3-prerelease-0.3.0.apk"
 sign() {
     "$build_tools/apksigner" sign --ks "$keystore" --ks-pass "pass:$ks_pass" \
         --ks-key-alias "$ks_alias" --key-pass "pass:$1" \

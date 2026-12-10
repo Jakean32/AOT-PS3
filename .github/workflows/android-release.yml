@@ -24,7 +24,7 @@ on:
       tag:
         description: "Tag for the pre-release"
         required: false
-        default: "v0.2.0-prerelease"
+        default: "v0.3.0-prerelease"
 
 permissions:
   contents: write

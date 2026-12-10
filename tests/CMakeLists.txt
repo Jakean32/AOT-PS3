@@ -34,6 +34,11 @@ target_link_libraries(aotps3_test_crypto PRIVATE aotps3_core)
 aotps3_set_warnings(aotps3_test_crypto)
 add_test(NAME crypto.primitives COMMAND aotps3_test_crypto)
 
+add_executable(aotps3_test_inflate inflate_test.cpp)
+target_link_libraries(aotps3_test_inflate PRIVATE aotps3_core)
+aotps3_set_warnings(aotps3_test_inflate)
+add_test(NAME inflate.zlib COMMAND aotps3_test_inflate)
+
 add_executable(aotps3_test_firmware firmware_test.cpp)
 target_link_libraries(aotps3_test_firmware PRIVATE aotps3_core)
 aotps3_set_warnings(aotps3_test_firmware)

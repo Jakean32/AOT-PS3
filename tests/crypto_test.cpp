@@ -102,6 +102,73 @@ int main() {
         test::expect(plain == expected, "AES-128-CBC matches NIST SP 800-38A F.2.1");
     }
 
+    // FIPS 197 + NIST SP 800-38A F.2.5: AES-256-CBC, two blocks.
+    {
+        const auto key = from_hex(
+            "603deb1015ca71be2b73aef0857d7781"
+            "1f352c073b6108d72d9810a30914dff4");
+        const auto iv = from_hex("000102030405060708090a0b0c0d0e0f");
+        const auto cipher = from_hex(
+            "f58c4c04d6e5f1ba779eabfb5f7bfbd6"
+            "9cfc4e967edb808d679f777bc6702c7d");
+        const auto expected = from_hex(
+            "6bc1bee22e409f96e93d7e117393172a"
+            "ae2d8a571e03ac9c9eb76fac45af8e51");
+        std::vector<std::uint8_t> plain(cipher.size());
+        test::expect(aotps3::crypto::aes256_cbc_decrypt(key.data(), iv.data(), cipher.data(),
+                                                        cipher.size(), plain.data()),
+                     "AES-256-CBC accepts a two-block input");
+        test::expect(plain == expected, "AES-256-CBC matches NIST SP 800-38A F.2.5");
+
+        // The encryption path the test fixtures use must invert the above.
+        std::vector<std::uint8_t> round(cipher.size());
+        test::expect(aotps3::crypto::aes256_cbc_encrypt(key.data(), iv.data(), plain.data(),
+                                                        plain.size(), round.data()) &&
+                         round == cipher,
+                     "AES-256-CBC encryption inverts decryption");
+    }
+
+    // NIST SP 800-38A F.5.1: AES-128-CTR, first block.
+    {
+        const auto key = from_hex("2b7e151628aed2a6abf7158809cf4f3c");
+        const auto counter = from_hex("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff");
+        const auto plain = from_hex("6bc1bee22e409f96e93d7e117393172a");
+        const auto expected = from_hex("874d6191b620e3261bef6864990db6ce");
+        std::vector<std::uint8_t> cipher(plain.size());
+        test::expect(aotps3::crypto::aes128_ctr_crypt(key.data(), counter.data(), plain.data(),
+                                                      plain.size(), cipher.data()),
+                     "AES-128-CTR accepts a one-block input");
+        test::expect(cipher == expected, "AES-128-CTR matches NIST SP 800-38A F.5.1");
+
+        std::vector<std::uint8_t> back(plain.size());
+        test::expect(aotps3::crypto::aes128_ctr_crypt(key.data(), counter.data(), cipher.data(),
+                                                      cipher.size(), back.data()) &&
+                         back == plain,
+                     "AES-128-CTR is its own inverse");
+    }
+
+    // A partial last block and the CBC encryption guard.
+    {
+        const auto key = from_hex("2b7e151628aed2a6abf7158809cf4f3c");
+        const auto iv = from_hex("000102030405060708090a0b0c0d0e0f");
+        const std::vector<std::uint8_t> plain(37, 0x5A);
+        std::vector<std::uint8_t> cipher(plain.size());
+        std::vector<std::uint8_t> back(plain.size());
+        test::expect(aotps3::crypto::aes128_ctr_crypt(key.data(), iv.data(), plain.data(),
+                                                      plain.size(), cipher.data()) &&
+                         aotps3::crypto::aes128_ctr_crypt(key.data(), iv.data(), cipher.data(),
+                                                          cipher.size(), back.data()) &&
+                         back == plain,
+                     "AES-128-CTR handles a partial final block");
+        test::expect(cipher != plain, "the CTR ciphertext is not the plaintext");
+
+        std::uint8_t block[16] = {};
+        test::expect(!aotps3::crypto::aes128_cbc_encrypt(key.data(), iv.data(), block, 8, block),
+                     "AES-128-CBC encryption refuses a partial block");
+        test::expect(!aotps3::crypto::aes256_cbc_decrypt(nullptr, iv.data(), block, 16, block),
+                     "AES-256-CBC refuses a null key");
+    }
+
     // Length and null guards.
     {
         std::uint8_t key[16] = {};

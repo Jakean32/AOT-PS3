@@ -60,6 +60,25 @@ constexpr bool valid_aes128_key_len(std::size_t len) noexcept { return len == 16
 bool aes128_cbc_decrypt(const std::uint8_t key[16], const std::uint8_t iv[16],
                         const std::uint8_t* in, std::size_t len, std::uint8_t* out) noexcept;
 
+/// AES-256-CBC decryption. Used for the SELF metadata block, which is encrypted
+/// with the 32-byte ERK and the 16-byte RIV of the title's keyset.
+bool aes256_cbc_decrypt(const std::uint8_t key[32], const std::uint8_t iv[16],
+                        const std::uint8_t* in, std::size_t len, std::uint8_t* out) noexcept;
+
+/// AES-128-CTR (NIST SP 800-38A F.5). The counter starts at `iv` and counts up
+/// as one big-endian 128-bit number. Encryption and decryption are the same
+/// operation. `in` and `out` may be the same buffer. Used for every SELF data
+/// section and for the encrypted metadata table.
+bool aes128_ctr_crypt(const std::uint8_t key[16], const std::uint8_t iv[16],
+                      const std::uint8_t* in, std::size_t len, std::uint8_t* out) noexcept;
+
+/// AES-128-CBC encryption and AES-256-CBC encryption. Only the tests and the
+/// fixture builders need them; the app only ever decrypts.
+bool aes128_cbc_encrypt(const std::uint8_t key[16], const std::uint8_t iv[16],
+                        const std::uint8_t* in, std::size_t len, std::uint8_t* out) noexcept;
+bool aes256_cbc_encrypt(const std::uint8_t key[32], const std::uint8_t iv[16],
+                        const std::uint8_t* in, std::size_t len, std::uint8_t* out) noexcept;
+
 /// Lowercase hex, no separators: "9f86d081...". `len` bytes -> 2*len chars.
 std::string hex(const std::uint8_t* data, std::size_t len);
 

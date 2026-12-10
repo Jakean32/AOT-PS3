@@ -8,7 +8,7 @@ namespace {
 
 // Version strings are compile-time constants: no allocation, no static init
 // order, safe to call from a signal-adjacent crash path.
-constexpr const char kVersion[] = "0.2.0" AOTPS3_VERSION_TAG;
+constexpr const char kVersion[] = "0.3.0" AOTPS3_VERSION_TAG;
 
 #if defined(__ANDROID__)
 constexpr const char kTarget[] = "android-arm64";

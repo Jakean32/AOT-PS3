@@ -106,7 +106,7 @@ int main() {
     const int fd = open_ro(elf_path);
     test::expect(fd >= 0, "the ELF opens");
     const aotps3::ondevice::Result result =
-        aotps3::ondevice::build_from_elf_fd(fd, out.string());
+        aotps3::ondevice::build_from_elf_fd(fd, out.string(), std::string());
     ::close(fd);
 
     test::expect(result.ok, "the driver analyses the image");
@@ -147,7 +147,8 @@ int main() {
         const fs::path self_path = dir / "EBOOT.BIN";
         test::expect(write_file(self_path, self), "the synthetic SELF is written");
         const int self_fd = open_ro(self_path);
-        const auto self_result = aotps3::ondevice::build_from_elf_fd(self_fd, out.string());
+        const auto self_result =
+            aotps3::ondevice::build_from_elf_fd(self_fd, out.string(), std::string());
         ::close(self_fd);
         test::expect(!self_result.ok, "a SELF is not analysed as code");
         test::expect(self_result.text.find("SELF") != std::string::npos,

@@ -12,6 +12,8 @@
 
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -94,9 +96,15 @@ struct Plan {
     std::string image_kind = "unknown";
     std::uint64_t code_bytes = 0;
     std::uint32_t self_segments = 0;
+    bool decrypted = false;
     elf::Info elf;
     ppu::Stats stats;
     std::string blocker;
+};
+
+struct Analysis {
+    Plan plan;
+    std::vector<std::uint8_t> code_image; ///< the image the analyser reads
 };
 
 std::string report_json(const Plan& plan) {
@@ -218,6 +226,8 @@ void describe(const Plan& plan, const std::string& pack_note, Result* result) {
         text += "Title:     " + plan.title + "\n";
     }
     text += "Input:     " + plan.image_kind + "\n";
+    text += "Decryption: " + std::string(plan.decrypted ? "done with your keys" : "not used") +
+            "\n";
     if (plan.self_segments > 0) {
         text += "SELF:      " + std::to_string(plan.self_segments) + " control entries\n";
     }
@@ -240,9 +250,44 @@ void describe(const Plan& plan, const std::string& pack_note, Result* result) {
     result->text = text;
 }
 
-Plan analyse_image(const std::vector<std::uint8_t>& image, const std::string& source,
-                   const disc::Info* disc_info) {
-    Plan plan;
+/// Parses the ELF image and classifies its code. Leaves a blocker on failure.
+void analyse_elf(const std::vector<std::uint8_t>& image, Plan* plan) {
+    std::string error;
+    const elf::Status status = elf::parse(image.data(), image.size(), &plan->elf, &error);
+    if (status != elf::Status::ok) {
+        plan->blocker = std::string(elf::status_string(status)) +
+                        (error.empty() ? std::string() : " (" + error + ")");
+        return;
+    }
+
+    for (const elf::Segment& segment : plan->elf.segments) {
+        if (!segment.executable()) {
+            continue;
+        }
+        const ppu::Stats part =
+            ppu::decode(image.data() + segment.offset, static_cast<std::size_t>(segment.filesz));
+        plan->stats.instructions += part.instructions;
+        plan->stats.decoded += part.decoded;
+        plan->stats.unknown += part.unknown;
+        plan->stats.calls += part.calls;
+        plan->stats.branches += part.branches;
+        plan->stats.syscalls += part.syscalls;
+        plan->stats.loads += part.loads;
+        plan->stats.stores += part.stores;
+        plan->stats.vector += part.vector;
+        plan->stats.float_ops += part.float_ops;
+        plan->code_bytes += segment.filesz;
+    }
+    if (plan->elf.functions.empty()) {
+        plan->blocker = "the image has no usable .opd function descriptors";
+    }
+}
+
+Analysis analyse_image(const std::vector<std::uint8_t>& image, const std::string& source,
+                       const disc::Info* disc_info, const firmware::Keys& keys, bool have_keys) {
+    Analysis analysis;
+    Plan& plan = analysis.plan;
+    analysis.code_image = image;
     plan.source = source;
     if (disc_info != nullptr) {
         plan.title_id = disc_info->title_id;
@@ -250,57 +295,63 @@ Plan analyse_image(const std::vector<std::uint8_t>& image, const std::string& so
     }
 
     if (elf::looks_like_self(image.data(), image.size())) {
-        plan.image_kind = "SELF (encrypted or signed)";
         firmware::SelfInfo self;
         std::string error;
-        if (firmware::inspect_self(image.data(), image.size(), &self, &error) ==
-            firmware::Status::ok) {
-            plan.self_segments = static_cast<std::uint32_t>(self.segments.size());
+        const firmware::Status inspect =
+            firmware::inspect_self(image.data(), image.size(), &self, &error);
+        if (inspect != firmware::Status::ok) {
+            plan.image_kind = "SELF (header unreadable)";
+            plan.blocker = std::string("The SELF header cannot be read: ") +
+                           firmware::status_string(inspect) +
+                           (error.empty() ? std::string() : " (" + error + ")");
+            return analysis;
         }
-        plan.blocker =
-            "EBOOT.BIN is a SELF container. Its code is encrypted with keys that\n"
-            "this project does not ship. Pick a decrypted EBOOT.ELF (use your own\n"
-            "dump and your own keys), and the app will read it on the phone.";
-        return plan;
+        plan.self_segments = static_cast<std::uint32_t>(self.segments.size());
+        plan.image_kind = self.is_debug() ? "SELF (debug, plaintext)" : "SELF (encrypted)";
+
+        if (!self.is_debug()) {
+            if (!have_keys) {
+                plan.blocker =
+                    "EBOOT.BIN is an encrypted SELF. Load your own keys file first\n"
+                    "(the 'erk' and 'riv' values of your firmware keys). With your\n"
+                    "keys loaded, the app decrypts the image on the phone.";
+                return analysis;
+            }
+            std::vector<std::uint8_t> decrypted;
+            const firmware::Status unwrapped =
+                firmware::unwrap_self(image.data(), image.size(), keys, &decrypted, &error);
+            if (unwrapped != firmware::Status::ok) {
+                plan.image_kind = "SELF (decryption failed)";
+                plan.blocker = std::string("The SELF container did not decrypt: ") +
+                               firmware::status_string(unwrapped) +
+                               (error.empty() ? std::string() : " (" + error + ")");
+                return analysis;
+            }
+            plan.decrypted = true;
+            analysis.code_image = std::move(decrypted);
+        }
+
+        if (!elf::looks_like_elf(analysis.code_image.data(), analysis.code_image.size())) {
+            plan.image_kind = "SELF (no ELF inside)";
+            plan.blocker = "the container decrypted, but its payload is not an ELF image";
+            return analysis;
+        }
+        analyse_elf(analysis.code_image, &plan);
+        if (plan.decrypted) {
+            plan.image_kind = "SELF, decrypted to ELF64 PowerPC";
+        }
+        return analysis;
     }
 
     if (!elf::looks_like_elf(image.data(), image.size())) {
         plan.image_kind = "unknown";
         plan.blocker = "the file is neither an ELF image nor a SELF container";
-        return plan;
+        return analysis;
     }
 
     plan.image_kind = "ELF64 PowerPC";
-    std::string error;
-    const elf::Status status = elf::parse(image.data(), image.size(), &plan.elf, &error);
-    if (status != elf::Status::ok) {
-        plan.blocker = std::string(elf::status_string(status)) +
-                       (error.empty() ? std::string() : " (" + error + ")");
-        return plan;
-    }
-
-    for (const elf::Segment& segment : plan.elf.segments) {
-        if (!segment.executable()) {
-            continue;
-        }
-        const ppu::Stats part =
-            ppu::decode(image.data() + segment.offset, static_cast<std::size_t>(segment.filesz));
-        plan.stats.instructions += part.instructions;
-        plan.stats.decoded += part.decoded;
-        plan.stats.unknown += part.unknown;
-        plan.stats.calls += part.calls;
-        plan.stats.branches += part.branches;
-        plan.stats.syscalls += part.syscalls;
-        plan.stats.loads += part.loads;
-        plan.stats.stores += part.stores;
-        plan.stats.vector += part.vector;
-        plan.stats.float_ops += part.float_ops;
-        plan.code_bytes += segment.filesz;
-    }
-    if (plan.elf.functions.empty()) {
-        plan.blocker = "the image has no usable .opd function descriptors";
-    }
-    return plan;
+    analyse_elf(image, &plan);
+    return analysis;
 }
 
 Result finish(Plan plan, const std::vector<std::uint8_t>& image, const std::string& out_dir) {
@@ -318,13 +369,57 @@ Result finish(Plan plan, const std::vector<std::uint8_t>& image, const std::stri
         }
     }
     describe(plan, pack_note, &result);
+    result.decrypted = plan.decrypted;
     result.ok = plan.blocker.empty() && !plan.elf.functions.empty();
     return result;
 }
 
 } // namespace
 
-Result build_from_iso_fd(int fd, const std::string& out_dir) {
+namespace {
+
+struct UserKeys {
+    firmware::Keys keys;
+    bool loaded = false;
+    std::string note;
+};
+
+UserKeys load_user_keys(const std::string& path) {
+    UserKeys out;
+    if (path.empty()) {
+        out.note = "Keys: none loaded; an encrypted SELF cannot be read.";
+        return out;
+    }
+    std::string error;
+    const firmware::Status status = firmware::load_keys_file(path, &out.keys, &error);
+    if (status != firmware::Status::ok) {
+        out.note = "Keys: " + std::string(firmware::status_string(status)) +
+                   (error.empty() ? std::string() : " (" + error + ")");
+        return out;
+    }
+    out.loaded = true;
+    out.note = "Keys: loaded from " + path;
+    return out;
+}
+
+bool read_file(const std::string& path, std::vector<std::uint8_t>* out) {
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    if (!in) {
+        return false;
+    }
+    const std::streamsize size = in.tellg();
+    if (size <= 0 || static_cast<std::uint64_t>(size) > kMaxImageBytes) {
+        return false;
+    }
+    out->resize(static_cast<std::size_t>(size));
+    in.seekg(0, std::ios::beg);
+    in.read(reinterpret_cast<char*>(out->data()), size);
+    return in.good();
+}
+
+} // namespace
+
+Result build_from_iso_fd(int fd, const std::string& out_dir, const std::string& keys_path) {
     Result result;
     disc::Info info;
     std::string error;
@@ -346,10 +441,15 @@ Result build_from_iso_fd(int fd, const std::string& out_dir) {
         return result;
     }
 
-    return finish(analyse_image(eboot, "EBOOT.BIN from the disc image", &info), eboot, out_dir);
+    const UserKeys user = load_user_keys(keys_path);
+    const Analysis analysis =
+        analyse_image(eboot, "EBOOT.BIN from the disc image", &info, user.keys, user.loaded);
+    result = finish(analysis.plan, analysis.code_image, out_dir);
+    result.text = user.note + "\n" + result.text;
+    return result;
 }
 
-Result build_from_elf_fd(int fd, const std::string& out_dir) {
+Result build_from_elf_fd(int fd, const std::string& out_dir, const std::string& keys_path) {
     Result result;
     std::vector<std::uint8_t> image;
     std::string error;
@@ -357,7 +457,101 @@ Result build_from_elf_fd(int fd, const std::string& out_dir) {
         result.text = "Cannot read this file: " + error;
         return result;
     }
-    return finish(analyse_image(image, "file opened by the user", nullptr), image, out_dir);
+    const UserKeys user = load_user_keys(keys_path);
+    const Analysis analysis =
+        analyse_image(image, "file opened by the user", nullptr, user.keys, user.loaded);
+    result = finish(analysis.plan, analysis.code_image, out_dir);
+    result.text = user.note + "\n" + result.text;
+    return result;
+}
+
+Result install_firmware_fd(int fd, const std::string& out_dir, const std::string& keys_path) {
+    Result result;
+    firmware::PupInfo pup;
+    std::string error;
+    const firmware::Status status = firmware::inspect_pup_fd(fd, &pup, &error);
+    if (status != firmware::Status::ok) {
+        result.text = std::string("Cannot read this firmware package.\n\n") +
+                      firmware::status_string(status) +
+                      (error.empty() ? std::string() : "\n(" + error + ")");
+        return result;
+    }
+
+    const UserKeys user = load_user_keys(keys_path);
+    const std::string dir = out_dir + "/firmware";
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    if (ec && !std::filesystem::is_directory(dir, ec)) {
+        result.text = "Cannot create " + dir;
+        return result;
+    }
+
+    std::string text = "PS3 firmware package\n\n" + user.note + "\n\n";
+    std::uint32_t decrypted = 0;
+    char line[200];
+    for (std::size_t i = 0; i < pup.segments.size(); ++i) {
+        const firmware::Segment& segment = pup.segments[i];
+        const char* name = firmware::segment_name(segment.id);
+        std::snprintf(line, sizeof line, "%08llx",
+                      static_cast<unsigned long long>(segment.id));
+        const std::string base = dir + "/" + line;
+        const std::string bin = base + ".bin";
+        const firmware::Status wrote =
+            firmware::extract_pup_segment_fd(fd, pup, i, bin, &error);
+        if (wrote != firmware::Status::ok) {
+            text += "segment " + std::string(line) + ": " + firmware::status_string(wrote) +
+                    "\n";
+            continue;
+        }
+        ++result.files_written;
+        std::snprintf(line, sizeof line, "%10llu bytes  %s",
+                      static_cast<unsigned long long>(segment.size),
+                      name != nullptr ? name : "unknown segment");
+        text += "wrote " + std::string(line) + "\n";
+
+        std::vector<std::uint8_t> payload;
+        if (!read_file(bin, &payload)) {
+            continue;
+        }
+        if (payload.size() < 4 || std::memcmp(payload.data(), "SCE\0", 4) != 0) {
+            continue;
+        }
+        if (!user.loaded) {
+            text += "  it is an encrypted SELF; load a keys file to decrypt it\n";
+            continue;
+        }
+        std::vector<std::uint8_t> elf;
+        const firmware::Status unwrapped =
+            firmware::unwrap_self(payload.data(), payload.size(), user.keys, &elf, &error);
+        if (unwrapped != firmware::Status::ok) {
+            text += "  SELF not decrypted: " + std::string(firmware::status_string(unwrapped)) +
+                    (error.empty() ? std::string() : " (" + error + ")") + "\n";
+            continue;
+        }
+        const std::string elf_path = base + ".elf";
+        std::ofstream out(elf_path, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(elf.data()),
+                  static_cast<std::streamsize>(elf.size()));
+        if (!out.good()) {
+            text += "  cannot write " + elf_path + "\n";
+            continue;
+        }
+        ++result.files_written;
+        ++decrypted;
+        text += "  decrypted to " + elf_path + " (" + human_bytes(elf.size()) + ")\n";
+    }
+
+    if (decrypted > 0) {
+        result.decrypted = true;
+    }
+    text += "\n" + std::to_string(result.files_written) + " files in " + dir + "\n";
+    if (decrypted == 0) {
+        text += "No module was decrypted. The segments are stored as they are;\n";
+        text += "without your own keys the app cannot open an encrypted SELF.\n";
+    }
+    result.text = text;
+    result.ok = result.files_written > 0;
+    return result;
 }
 
 Result inspect_firmware_fd(int fd) {
@@ -390,8 +584,8 @@ Result inspect_firmware_fd(int fd) {
                       segment.digest_present ? "  [digest]" : "");
         text += line;
     }
-    text += "\nThe segments stay encrypted. This app ships no Sony keys, so it\n";
-    text += "cannot decrypt them. It reads and lists the package only.\n";
+    text += "\nThis app ships no Sony keys. Install this package with a keys\n";
+    text += "file loaded to extract and decrypt its SELF modules.\n";
     result.text = text;
     result.ok = true;
     return result;

@@ -14,21 +14,32 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 
 /**
  * The prerelease shell.
  *
- * <p>Three actions: open a PS3 ISO and build an analysis pack on the phone,
- * open a decrypted EBOOT.ELF and analyse that, or open a PS3 firmware package
- * and list what it contains. None of them runs a game: the compiler back end
- * that turns PPU code into ARM64 code is not written yet. The app says that on
- * screen instead of pretending.
+ * <p>Actions: load a keys file, open a PS3 ISO and build an analysis pack,
+ * open an EBOOT.BIN or EBOOT.ELF, list a firmware package, or install a
+ * firmware package (extract every segment and decrypt each SELF with the keys
+ * the user loaded).
+ *
+ * <p>It still cannot play a game: there is no PPU to ARM64 translation and no
+ * RSX backend. The app says that on screen instead of pretending.
  */
 public final class MainActivity extends Activity {
     private static final int REQUEST_ISO = 1;
     private static final int REQUEST_ELF = 2;
-    private static final int REQUEST_PUP = 3;
+    private static final int REQUEST_PUP_INFO = 3;
+    private static final int REQUEST_PUP_INSTALL = 4;
+    private static final int REQUEST_KEYS = 5;
+
+    private static final String KEYS_FILE = "keys.txt";
+    private static final long MAX_KEYS_BYTES = 65536;
 
     static {
         System.loadLibrary("aotps3_app");
@@ -38,11 +49,13 @@ public final class MainActivity extends Activity {
 
     private native String nativeVersion();
 
-    private native String nativeBuildPack(int fd, String outDir);
+    private native String nativeBuildPack(int fd, String outDir, String keysPath);
 
-    private native String nativeBuildPackFromElf(int fd, String outDir);
+    private native String nativeBuildPackFromElf(int fd, String outDir, String keysPath);
 
     private native String nativeInspectFirmware(int fd);
+
+    private native String nativeInstallFirmware(int fd, String outDir, String keysPath);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -63,17 +76,20 @@ public final class MainActivity extends Activity {
         version.setTextSize(12);
         root.addView(version);
 
+        root.addView(makeButton("Load your keys file (keys.txt)", REQUEST_KEYS));
         root.addView(makeButton("Choose a PS3 ISO", REQUEST_ISO));
-        root.addView(makeButton("Choose a decrypted EBOOT.ELF", REQUEST_ELF));
-        root.addView(makeButton("Open PS3 firmware (.PUP)", REQUEST_PUP));
+        root.addView(makeButton("Choose EBOOT.BIN or EBOOT.ELF", REQUEST_ELF));
+        root.addView(makeButton("Install firmware (.PUP)", REQUEST_PUP_INSTALL));
+        root.addView(makeButton("List firmware contents (.PUP)", REQUEST_PUP_INFO));
 
         status = new TextView(this);
         status.setText("No file selected.\n\n"
-                + "This build reads a disc image, finds EBOOT.BIN, parses the\n"
-                + "ELF image and writes an analysis pack on the phone.\n\n"
+                + "Load a keys file with 'erk' and 'riv' to decrypt your own\n"
+                + "SELF files. The keys stay on this phone, in this app.\n\n"
+                + "The app reads a disc image, decrypts EBOOT.BIN when keys are\n"
+                + "loaded, and writes an analysis pack on the phone.\n\n"
                 + "It cannot play the game. The compiler back end that turns\n"
-                + "PS3 code into ARM64 code is not in this prerelease, and no\n"
-                + "Sony keys are included.\n");
+                + "PS3 code into ARM64 code is not in this prerelease.\n");
         status.setTextIsSelectable(true);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(status);
@@ -107,6 +123,12 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /** Path of the keys file, or an empty string when the user has none. */
+    private String keysPath() {
+        File file = new File(getFilesDir(), KEYS_FILE);
+        return file.isFile() ? file.getAbsolutePath() : "";
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
@@ -115,6 +137,11 @@ public final class MainActivity extends Activity {
         }
         Uri uri = data.getData();
         if (uri == null) {
+            return;
+        }
+
+        if (requestCode == REQUEST_KEYS) {
+            importKeys(uri);
             return;
         }
 
@@ -129,16 +156,20 @@ public final class MainActivity extends Activity {
             int fd = descriptor.detachFd();
             descriptor = null;
             final String outDir = getFilesDir().getAbsolutePath();
-            status.setText("Working. Large images take a few seconds.");
+            final String keys = keysPath();
+            status.setText("Working. Large files take a few seconds.");
             switch (requestCode) {
                 case REQUEST_ISO:
-                    status.setText(nativeBuildPack(fd, outDir));
+                    status.setText(nativeBuildPack(fd, outDir, keys));
                     break;
                 case REQUEST_ELF:
-                    status.setText(nativeBuildPackFromElf(fd, outDir));
+                    status.setText(nativeBuildPackFromElf(fd, outDir, keys));
                     break;
-                case REQUEST_PUP:
+                case REQUEST_PUP_INFO:
                     status.setText(nativeInspectFirmware(fd));
+                    break;
+                case REQUEST_PUP_INSTALL:
+                    status.setText(nativeInstallFirmware(fd, outDir, keys));
                     break;
                 default:
                     status.setText("Unknown request.");
@@ -155,5 +186,45 @@ public final class MainActivity extends Activity {
                 }
             }
         }
+    }
+
+    /** Copies the chosen key file into the app's private directory. */
+    private void importKeys(Uri uri) {
+        File target = new File(getFilesDir(), KEYS_FILE);
+        File temp = new File(getFilesDir(), KEYS_FILE + ".tmp");
+        long total = 0;
+        boolean tooLarge = false;
+        try (InputStream in = getContentResolver().openInputStream(uri);
+             OutputStream out = new FileOutputStream(temp)) {
+            if (in == null) {
+                status.setText("Cannot open this keys file.");
+                return;
+            }
+            byte[] buffer = new byte[4096];
+            int count;
+            while ((count = in.read(buffer)) > 0) {
+                total += count;
+                if (total > MAX_KEYS_BYTES) {
+                    tooLarge = true;
+                    break;
+                }
+                out.write(buffer, 0, count);
+            }
+        } catch (IOException | SecurityException error) {
+            status.setText("Cannot save this keys file:\n" + error.getMessage());
+            return;
+        }
+
+        // Do not leave a half-written or oversized key file behind.
+        if (tooLarge || total == 0 || !temp.renameTo(target)) {
+            //noinspection ResultOfMethodCallIgnored
+            temp.delete();
+            status.setText(tooLarge ? "This keys file is too large." : "Nothing was saved.");
+            return;
+        }
+        status.setText("Keys file saved: " + total + " bytes.\n\n"
+                + "It stays in this app's private storage. The app needs\n"
+                + "the 'erk' and 'riv' values. A file without both is\n"
+                + "refused when you open a game.\n");
     }
 }

@@ -29,7 +29,7 @@ int main() {
     const std::string_view toolchain{aotps3::toolchain_id()};
 
     expect(!version.empty(), "version_string() is empty");
-    expect(version == "0.2.0-prerelease", "version_string() matches the project version");
+    expect(version == "0.3.0-prerelease", "version_string() matches the project version");
     expect(!build.empty(), "build_id() is empty");
     expect(build.find(version) != std::string_view::npos,
            "build_id() contains the version");

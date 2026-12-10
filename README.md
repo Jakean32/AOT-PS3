@@ -155,8 +155,9 @@ Four layers:
 For a title `GAMEID`:
 
 1. **Acquire & decrypt (user side).** The user supplies their own disc image or PKG and their
-   own `klicensee`/keys. AOT-PS3 ships *no* keys and does not decrypt for the user; it consumes
-   a decrypted `EBOOT.elf`. Decryption tooling is documented, not bundled.
+   own keys. AOT-PS3 ships *no* keys. The phone app decrypts a SELF with a keys file the user
+   loads, so no PC and no separate decryption tool is needed; the host `aotc` consumes the
+   result.
 2. **Load & inventory.** Parse ELF/SELF/PRX, `PT_LOAD` segments, `.opd` function descriptors
    (the authoritative function list), TOC, and the `proc_prx_param` import table
    (`library` + `NID` + stub address).
@@ -254,14 +255,14 @@ The Android presets refuse anything else: `arm64-v8a` only, API ≥ 29, and 16 K
 segments (enforced in `CMakeLists.txt`, not just documented). `-DAOTPS3_ARM_ARCH=armv8.2-a` opts
 into a newer baseline for a known device.
 
-### Pre-release APK (0.2.0-prerelease)
+### Pre-release APK (0.3.0-prerelease)
 
 `android/build_apk.sh` builds and signs the installable APK without Gradle. It needs NDK r28+,
 SDK platform 35, build-tools 35.x, JDK 17+ and CMake.
 
 ```bash
 ANDROID_NDK_HOME=... ANDROID_SDK_ROOT=... JAVA_HOME=... ./android/build_apk.sh
-adb install -r dist/aotps3-prerelease-0.2.0.apk
+adb install -r dist/aotps3-prerelease-0.3.0.apk
 ```
 
 You can also let GitHub build and publish it. The
@@ -269,7 +270,7 @@ You can also let GitHub build and publish it. The
 publishes it as a GitHub pre-release, so no PC is needed:
 
 - Push to `main`, or start the workflow by hand. The release tag comes from the app version
-  (`v0.2.0-prerelease`).
+  (`v0.3.0-prerelease`).
 - Push a `v*` tag to publish that tag instead.
 - Every run keeps the APK as a workflow artifact too.
 
@@ -280,22 +281,27 @@ key and Android rejects the update.
 
 Everything below happens **on the phone, with no PC**:
 
+- **Keys.** Load a text file with the `erk` (32 bytes) and `riv` (16 bytes) of your own firmware
+  keyset. The app copies it into its private storage and uses it only there. No key material is
+  in the repository or in the APK.
+- **SELF decryption.** Decrypts the metadata block with AES-256-CBC (ERK/RIV), the metadata table
+  with AES-128-CTR, and every encrypted section with AES-128-CTR under its own key and IV.
+  Compressed sections are inflated by the app's own zlib decoder. The result is a plain ELF.
+- **Firmware install.** Opens a PS3 update package (`.PUP`), writes every segment to
+  `files/firmware/`, and decrypts each SELF module in it to a `.elf`. The listing button shows
+  the package version, segments, published names and digest presence.
 - **Disc.** Opens a PS3 ISO, reads `PS3_GAME/PARAM.SFO`, and pulls `EBOOT.BIN` out of the
-  ISO9660 tree.
-- **Firmware containers.** Opens a PS3 update package (`.PUP`) and lists the package version,
-  image version, segments, their published names and whether a digest is present. Reads a SELF
-  header: version, header type and control entries. Structure only; no Sony key is included.
-- **Crypto.** SHA-1, SHA-256, HMAC-SHA1 and AES-128-CBC decryption live in
-  `runtime/crypto/`, tested against the FIPS and NIST vectors. The key for a PUP digest check
-  is `verify_segment_digest_fd()`'s argument: the caller supplies it, the project ships none.
-- **Compiler front end.** Parses a decrypted `EBOOT.ELF` (ELF64 big-endian PowerPC), walks the
+  ISO9660 tree, then decrypts and analyses it.
+- **Crypto.** SHA-1, SHA-256, HMAC-SHA1, AES-128-CBC, AES-256-CBC and AES-128-CTR live in
+  `runtime/crypto/`, tested against the FIPS and NIST vectors.
+- **Compiler front end.** Parses the decrypted image (ELF64 big-endian PowerPC), walks the
   `.opd` function descriptors, finds each function, and classifies every instruction word.
 - **Output.** Writes `<TITLE_ID>.aotpkg` (schema v1) to the app's files directory with
   `analysis/report.json`, `analysis/functions.txt` and `analysis/README.txt`.
 
-What it does **not** do: translate PPU or SPU code to ARM64, decrypt SELF or PUP payloads, or
-play a game. The pack carries no executable payload and says so in its own report. The
-prerelease exists to prove the phone-side path end to end, and to fail honestly. Details:
+What it does **not** do: translate PPU or SPU code to ARM64, provide the system libraries, draw
+RSX graphics, or play a game. Decryption is necessary to run a title and far from sufficient.
+The pack carries no executable payload and says so in its own report. Details:
 [docs/PRERELEASE.md](docs/PRERELEASE.md).
 
 ## Planned commands

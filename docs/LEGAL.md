@@ -24,14 +24,19 @@ Three separate legal questions are often confused. Keep them apart:
 
 ## 2. No keys, no firmware, no game data
 
-- `aotc` consumes an **already decrypted** `EBOOT.elf` (plus PRX and SPU images extracted from
-  it). It does not decrypt SELF/ESELF and does not parse `PS3UPDAT.PUP`.
+- The app can decrypt a **SELF** and parse `PS3UPDAT.PUP`, but only with a keys file the user
+  supplies at run time. The algorithms are public; the values are not in this repository, in
+  the APK, or in any test fixture. The host `aotc` consumes an already decrypted `EBOOT.elf`
+  (plus PRX and SPU images extracted from it).
+- A test fixture is encrypted with a key the test makes up. That proves the code path, not a
+  Sony keyset, and no real key value appears in the tree.
 - The runtime does not execute Sony firmware. System functionality is provided by HLE
   implementations of the documented API surface (§5).
 - Decryption of your own media may be restricted by anti-circumvention law (for example
   DMCA §1201 in the United States, and the EU InfoSoc Directive as implemented nationally).
   Obtaining keys and using decryption tools is your responsibility, in your jurisdiction.
-- The app and compiler will **not** ship, bundle, download, or look up keys.
+- The app and compiler will **not** ship, bundle, download, or look up keys. A keys file is
+  chosen by the user from their own storage and stays in the app's private directory.
 
 Consequences in code review: a PR containing a key, a key database, a firmware blob, an
 `EBOOT.BIN`, an `.sprx`, or a captured texture is closed, not discussed.

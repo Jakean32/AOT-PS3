@@ -24,9 +24,6 @@ constexpr std::uint64_t kPupSegmentEntry = 0x20;
 constexpr std::uint64_t kPupDigestEntry = 0x20;
 constexpr std::uint64_t kPupTableOffset = 0x30;
 constexpr std::uint64_t kMaxSegments = 4096;
-constexpr std::uint64_t kMaxSelfEntries = 64;
-constexpr std::uint64_t kSelfHeaderBytes = 0x20;
-constexpr std::uint64_t kSelfEntryBytes = 0x20;
 
 bool read_exact(int fd, std::uint64_t offset, void* buffer, std::size_t length) {
     auto* out = static_cast<std::uint8_t*>(buffer);
@@ -44,11 +41,6 @@ bool read_exact(int fd, std::uint64_t offset, void* buffer, std::size_t length) 
 std::uint32_t be32(const std::uint8_t* p) noexcept {
     return (static_cast<std::uint32_t>(p[0]) << 24) | (static_cast<std::uint32_t>(p[1]) << 16) |
            (static_cast<std::uint32_t>(p[2]) << 8) | static_cast<std::uint32_t>(p[3]);
-}
-
-std::uint32_t le32(const std::uint8_t* p) noexcept {
-    return static_cast<std::uint32_t>(p[0]) | (static_cast<std::uint32_t>(p[1]) << 8) |
-           (static_cast<std::uint32_t>(p[2]) << 16) | (static_cast<std::uint32_t>(p[3]) << 24);
 }
 
 std::uint64_t be64(const std::uint8_t* p) noexcept {
@@ -227,58 +219,6 @@ Status verify_segment_digest_fd(int fd, const PupInfo& pup, std::size_t index,
                      crypto::hex(actual, 20);
         }
         return Status::bad_pup;
-    }
-    return Status::ok;
-}
-
-Status inspect_self(const std::uint8_t* data, std::size_t len, SelfInfo* out,
-                    std::string* error) {
-    if (out == nullptr) {
-        return fail(Status::io_error, error, "no output buffer");
-    }
-    *out = SelfInfo{};
-    if (data == nullptr || len < kSelfHeaderBytes) {
-        return fail(Status::not_self, error, "buffer is too small for a SELF header");
-    }
-    if (std::memcmp(data, "SCE\0", 4) != 0) {
-        return fail(Status::not_self, error, "expected SCE at offset 0");
-    }
-
-    out->version = be32(data + 0x04);
-    out->header_type = static_cast<std::uint32_t>((static_cast<unsigned>(data[0x0A]) << 8) |
-                                                  static_cast<unsigned>(data[0x0B]));
-    const std::uint32_t metadata_offset = be32(data + 0x0C);
-    out->header_length = be32(data + 0x10);
-    out->data_length = be64(data + 0x14);
-
-    if (out->header_length > len || metadata_offset >= out->header_length ||
-        metadata_offset < kSelfHeaderBytes) {
-        return fail(Status::bad_self, error, "header offsets are out of range");
-    }
-
-    const std::uint64_t available = out->header_length - metadata_offset;
-    std::uint64_t count = available / kSelfEntryBytes;
-    if (count > kMaxSelfEntries) {
-        count = kMaxSelfEntries;
-    }
-    if (out->data_length > len) {
-        return fail(Status::too_large, error, "data length runs past the buffer");
-    }
-
-    out->segments.reserve(static_cast<std::size_t>(count));
-    for (std::uint64_t i = 0; i < count; ++i) {
-        const std::uint8_t* entry = data + metadata_offset + kSelfEntryBytes * i;
-        SelfSegment segment;
-        segment.offset = be64(entry);
-        segment.size = be64(entry + 0x08);
-        const std::uint32_t compressed = be32(entry + 0x10);
-        segment.encrypted = le32(entry + 0x1C) != 0 || be32(entry + 0x1C) != 0;
-        segment.compressed = compressed != 0;
-        if (segment.offset > len || segment.size > len - segment.offset) {
-            out->segments.clear();
-            return fail(Status::bad_self, error, "a control entry runs past the buffer");
-        }
-        out->segments.push_back(segment);
     }
     return Status::ok;
 }
