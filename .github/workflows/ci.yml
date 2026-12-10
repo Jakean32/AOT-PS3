@@ -91,8 +91,10 @@ jobs:
             echo "ANDROID_NDK_HOME=$sdk/ndk/28.2.13676358"
           } >> "$GITHUB_ENV"
           echo "$sdk/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
-          yes | sdkmanager --licenses > /dev/null
-          sdkmanager --install "platform-tools" "ndk;28.2.13676358" \
+          # GITHUB_PATH applies to later steps, so call sdkmanager in full here.
+          sdkmanager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses > /dev/null
+          "$sdkmanager" --install "platform-tools" "ndk;28.2.13676358" \
             "platforms;android-35" "build-tools;35.0.0"
 
       - name: Configure
